@@ -70,6 +70,20 @@ Serve Node.js (per `npx wrangler`), oppure il collegamento Git dal pannello Clou
    Il dominio personalizzato è in `routes`; la zona `fabrizio-benatti.it` deve essere
    sullo stesso account Cloudflare.
 
+### Pubblicazione automatica da GitHub
+
+Il codice sta su <https://github.com/biccius/eva01loader>. Con **Workers Builds** ogni push su
+`main` viene pubblicato da Cloudflare:
+
+1. Pannello Cloudflare → R2 → crea il bucket `eva01loader` (una volta sola).
+2. Workers & Pages → Create → **Import a repository** → GitHub → `biccius/eva01loader`.
+   Nome del progetto `eva01loader` (deve coincidere con `name` in `wrangler.jsonc`),
+   comando di build vuoto, comando di deploy `npx wrangler deploy`, cartella radice `/`.
+3. Il dominio `eva01loader.fabrizio-benatti.it` viene creato dal deploy (`routes`).
+4. `ADMIN_TOKEN` va in Settings → Variables and Secrets come **Secret**: i segreti restano tra
+   un deploy e l'altro. Le variabili normali invece le comanda `wrangler.jsonc`: i valori di
+   `ACCESS_AUD` e `ACCESS_TEAM_DOMAIN` vanno scritti lì e committati (non sono segreti).
+
 Senza `ACCESS_*` e senza `ADMIN_TOKEN` l'admin risponde sempre 401: le API pubbliche
 (elenco preset, manifest, download) funzionano comunque.
 
