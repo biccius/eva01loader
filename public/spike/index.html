@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EVA01 Loader - pagina di prova</title>
+<style>
+  :root { color-scheme: dark; --bg:#111418; --card:#1b2027; --line:#2c333d; --txt:#e6e9ee; --dim:#8a94a3; --acc:#4da3ff; --ok:#4cd07d; --err:#ff6b6b; --warn:#ffc04d; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.45 system-ui, sans-serif; background:var(--bg); color:var(--txt); }
+  main { max-width: 980px; margin: 0 auto; padding: 20px 16px 60px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h2 { font-size: 17px; margin: 0 0 8px; }
+  p.sub { color: var(--dim); margin: 0 0 18px; }
+  section { background: var(--card); border:1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin-bottom: 14px; }
+  .hint { color: var(--dim); font-size: 13.5px; margin: 4px 0 10px; }
+  .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin: 8px 0; }
+  button { background: var(--acc); color:#06121f; border:0; border-radius:7px; padding:7px 13px; font-weight:600; cursor:pointer; }
+  button.sec { background:#2f3845; color:var(--txt); }
+  button.danger { background: var(--err); color:#1d0606; }
+  button:disabled { opacity:.4; cursor:default; }
+  select, input[type=file] { background:#0f1216; color:var(--txt); border:1px solid var(--line); border-radius:6px; padding:5px; }
+  .drop { border:2px dashed var(--line); border-radius:8px; padding:14px; text-align:center; color:var(--dim); }
+  .drop.over { border-color: var(--acc); color: var(--txt); }
+  .status { font-weight:600; }
+  .status.ok { color: var(--ok); } .status.err { color: var(--err); } .status.warn { color: var(--warn); }
+  progress { width: 260px; height: 14px; }
+  #log { background:#0b0d10; border:1px solid var(--line); border-radius:8px; height: 340px; overflow:auto; padding:8px 10px; font: 12.5px/1.4 ui-monospace, Consolas, monospace; white-space: pre-wrap; }
+  #log .ok { color: var(--ok); } #log .err { color: var(--err); } #log .warn { color: var(--warn); }
+  code { background:#0f1216; padding:1px 5px; border-radius:4px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>EVA01 Loader - pagina di prova</h1>
+  <p class="sub">Fase 0: verifica cosa il browser riesce a fare con la spada in modalità USB. Nessun dato viene inviato in rete.
+  Alla fine premi <b>Copia log</b> e incollalo nella chat.</p>
+
+  <section>
+    <h2>0. Browser</h2>
+    <div id="envStatus" class="status">…</div>
+  </section>
+
+  <section>
+    <h2>1. Porta COM della spada (Web Serial)</h2>
+    <p class="hint">Metti la spada in modalità USB (tieni premuto il pulsante, suono USB, lama blu pulsante) e collegala.
+    Il primo clic chiede il permesso; da lì in poi la pagina vede da sola quando la spada si collega o si scollega.</p>
+    <div class="row">
+      <button id="btnSerial">Cerca la spada</button>
+      <span id="serialStatus" class="status">-</span>
+    </div>
+  </section>
+
+  <section>
+    <h2>2. Disco SD della spada</h2>
+    <p class="hint">Scegli la <b>radice</b> del disco della SD (es. <code>E:\</code>), non una sottocartella.
+    Se Chrome rifiuta la cartella, prova a trascinare il disco da Esplora risorse nel riquadro.</p>
+    <div class="row">
+      <button id="btnSdPick">Scegli disco SD…</button>
+      <span id="sdStatus" class="status">-</span>
+    </div>
+    <div id="sdDrop" class="drop">…oppure trascina qui l'unità SD da Esplora risorse</div>
+    <div class="row">
+      <label>Dimensione file di prova
+        <select id="sdSize">
+          <option value="1">1 MB</option>
+          <option value="10" selected>10 MB</option>
+          <option value="50">50 MB</option>
+        </select>
+      </label>
+      <button id="btnSdWrite" disabled>Test scrittura</button>
+      <button id="btnSdOverwrite" class="sec" disabled>Test sovrascrittura</button>
+      <button id="btnSdSwap" class="sec" disabled>Cerca file .crswap</button>
+      <button id="btnSdClean" class="sec" disabled>Rimuovi file di prova</button>
+    </div>
+    <div class="row"><progress id="sdProg" max="1" value="0"></progress><span id="sdProgTxt" class="hint"></span></div>
+    <p class="hint">I file di prova vanno solo in <code>eva01_test/</code> sulla SD; il resto della scheda non viene toccato.</p>
+  </section>
+
+  <section>
+    <h2>3. Disco FIRMWARE della spada</h2>
+    <p class="hint">Fai questo test <b>dopo</b> quello della SD: appena la spada riceve il firmware spegne il disco SD e poi si riavvia.
+    Usa un <code>.bin</code> che sai essere buono (es. <code>html/saberlite/firmware/EVA01_CORE-1.0.8.bin</code>).</p>
+    <div class="row">
+      <button id="btnFwPick">Scegli disco FIRMWARE…</button>
+      <span id="fwStatus" class="status">-</span>
+    </div>
+    <div id="fwDrop" class="drop">…oppure trascina qui l'unità FIRMWARE da Esplora risorse</div>
+    <div class="row">
+      <label>File firmware <input type="file" id="fwFile" accept=".bin"></label>
+      <span id="binStatus" class="status">-</span>
+    </div>
+    <div class="row">
+      <label>Scrivi come
+        <select id="fwTarget">
+          <option value="FIRMWARE.BIN" selected>FIRMWARE.BIN (sovrascrive)</option>
+          <option value="update.bin">update.bin (file nuovo)</option>
+        </select>
+      </label>
+      <button id="btnFwWrite" class="danger" disabled>Scrivi firmware</button>
+    </div>
+    <div class="row"><progress id="fwProg" max="1" value="0"></progress><span id="fwProgTxt" class="hint"></span></div>
+  </section>
+
+  <section>
+    <h2>Log</h2>
+    <div class="row">
+      <button id="btnCopy" class="sec">Copia log</button>
+      <button id="btnClear" class="sec">Svuota</button>
+    </div>
+    <div id="log"></div>
+  </section>
+</main>
+<script src="spike.js"></script>
+</body>
+</html>

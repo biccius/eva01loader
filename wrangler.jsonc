@@ -1,0 +1,28 @@
+{
+  // EVA01 Loader su eva01loader.fabrizio-benatti.it
+  // Worker (src/worker.js) per l'API + file statici di public/ + bucket R2.
+  // Prima del primo deploy: crea il bucket "eva01loader" (vedi README.md).
+  "name": "eva01loader",
+  "main": "src/worker.js",
+  "compatibility_date": "2025-09-01",
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "none"
+  },
+  "r2_buckets": [
+    { "binding": "BUCKET", "bucket_name": "eva01loader" }
+  ],
+  "routes": [
+    { "pattern": "eva01loader.fabrizio-benatti.it", "custom_domain": true }
+  ],
+  // Cloudflare Access protegge /admin*: qui vanno il dominio del team e il
+  // tag AUD dell'applicazione Access (Zero Trust > Access > Applications).
+  // In alternativa (o in aggiunta) un token: npx wrangler secret put ADMIN_TOKEN
+  "vars": {
+    "ACCESS_TEAM_DOMAIN": "",
+    "ACCESS_AUD": ""
+  },
+  "observability": { "enabled": true }
+}
