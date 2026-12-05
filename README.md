@@ -1,100 +1,101 @@
 # EVA01 Loader
 
-Sito per `eva01loader.fabrizio-benatti.it`:
+A website that updates an EVA01 lightsaber from the browser: sounds, web pages,
+configuration and, optionally, firmware.
 
-- **pagina utente** (`/`): procedura guidata che installa un preset sulla SD della spada in
-  modalità USB e, se scelto, il firmware sul disco FIRMWARE;
-- **admin** (`/admin/`): crea e versiona i preset, gestisce la libreria firmware.
+Live at **https://eva01loader.fabrizio-benatti.it**
 
-Funziona solo con **Chrome o Edge su computer** (File System Access API).
+> Works only in **Chrome or Edge on a computer**. It needs the File System Access API,
+> which other browsers and phones do not have.
 
-## Struttura
+## What it does
 
-```
-wrangler.jsonc      configurazione del Worker (assets + R2)
-src/worker.js       API (/api/...) e accesso admin
-public/             file statici serviti così come sono
-  index.html        pagina utente          js/client.js
-  admin/index.html  admin                  js/admin.js
-  js/lib/           codice condiviso: model (componenti, unione config), zip, fsx (dischi),
-                    esp (controllo firmware), api, dev (modalità sviluppo)
-  spike/            pagina di prova della fase 0 (diagnostica della modalità USB)
-```
+There are two pages.
 
-### Come sono salvati i dati (R2)
+**User page (`/`)** — a step-by-step guide:
 
-| Chiave | Contenuto |
+1. Choose a preset (a set of files for the SD card).
+2. Put the saber in USB mode and plug it in. It shows up as two drives.
+3. Pick the big drive (the SD card).
+4. Choose what to update. Each part is optional:
+   - `sounds/` and `html/`: skip, update, or replace everything
+   - `config.txt`: skip, merge (keeps this saber's own settings such as BLE name and WiFi),
+     or replace
+   - `calib.cfg`: skip or replace
+   - firmware: on or off
+5. The page writes the files. Only changed files are written, and an interrupted install
+   continues where it stopped.
+6. If chosen, the firmware is written last, to the small FIRMWARE drive. The saber then
+   restarts by itself.
+
+**Admin page (`/admin/`)** — for the owner:
+
+- **Presets**: create a preset by importing files from a saber, a folder or a zip.
+  Each save makes a new version. Publish the version users should see.
+- **Firmware**: upload `.bin` files. A preset can use a specific version or "always the latest".
+- **Maintenance**: remove files no preset uses any more.
+
+## How it is built
+
+| Part | What |
 |---|---|
-| `blobs/<sha256>` | contenuto di un file; file uguali esistono una volta sola |
-| `presets/<id>/<n>.json` | manifest della versione n (non si modifica mai) |
-| `index.json` | preset, versioni, versione pubblicata, libreria firmware |
+| `public/` | the two pages (plain HTML + JavaScript, no build step) |
+| `src/worker.js` | Cloudflare Worker: serves the pages and the `/api/` endpoints |
+| R2 bucket `eva01loader` | stores files, preset versions and firmware |
+| `wrangler.jsonc` | Cloudflare settings |
 
-Un preset è un elenco di file `{ path, size, sha256 }`. Il componente (sounds, html, config,
-calib, altri file) si ricava dal percorso: stessa regola in `public/js/lib/model.js` e
-`src/worker.js`. Alcuni file non entrano mai in un preset e non vengono mai toccati sulla SD:
-`config.txt.bak`, `error_log.txt`, `System Volume Information/`, ecc.
+Files are stored once, by their SHA-256 hash, even if many presets use them.
 
-Sulla SD la pagina utente scrive `eva01_preset.json` con l'impronta di ogni file installato:
-così le volte successive scrive solo i file cambiati e un'installazione interrotta riprende.
+Two small files live on the saber's SD card:
 
-## Prova in locale (senza Node)
+- `eva01_preset.json`: written by the loader. It lists the installed files so the next
+  install only writes what changed.
+- `eva01_info.json`: written by the saber when it enters USB mode (firmware 1.0.8 and later).
+  It tells the loader which firmware is installed.
 
-Con il server statico che ha come radice `html/eva01loader/` (voce `eva01loader` di
-`.claude/launch.json`, porta 8795):
+## Deploy
+
+Cloudflare deploys automatically on every push to `main`
+(GitHub: https://github.com/biccius/eva01loader).
+
+One-time setup in the Cloudflare dashboard:
+
+1. **R2** → create a bucket named `eva01loader`.
+2. **Workers & Pages** → Create → Import a repository → `biccius/eva01loader`.
+   - Project name: `eva01loader`
+   - Build command: *(empty)*
+   - Deploy command: `npx wrangler deploy`
+3. In the Worker: **Settings → Variables and Secrets** → add a **Secret** named
+   `ADMIN_TOKEN`. This is the password for the admin page.
+
+The custom domain is created by the deploy itself (see `routes` in `wrangler.jsonc`).
+
+Optional: protect the admin with **Cloudflare Access** instead of (or as well as) the token.
+Put the Access values in `ACCESS_AUD` and `ACCESS_TEAM_DOMAIN` in `wrangler.jsonc` and push.
+Do not set them in the dashboard: each deploy overwrites dashboard variables (secrets are kept).
+
+## Run locally
+
+No Node.js needed. Start a static server from this folder:
 
 ```
-python -m http.server 8795 --directory html/eva01loader
+python -m http.server 8795
 ```
 
-- admin: <http://localhost:8795/public/admin/?dev=1>
-- utente: <http://localhost:8795/public/?dev=1>
+Then open:
 
-Con `?dev=1` la pagina carica il vero `src/worker.js` nel browser con un R2 finto in IndexedDB,
-e i dischi della spada sono cartelle finte in OPFS (pulsante "Ricrea dischi finti").
-Senza `?dev=1` le pagine parlano con `/api/` del server: in locale serve `npx wrangler dev`.
+- user page: http://localhost:8795/public/?dev=1
+- admin: http://localhost:8795/public/admin/?dev=1 (token: `dev`)
 
-## Pubblicazione su Cloudflare
+With `?dev=1` everything runs in the browser: a fake R2 in IndexedDB and fake saber drives
+in browser storage (button "Ricrea dischi finti").
 
-Serve Node.js (per `npx wrangler`), oppure il collegamento Git dal pannello Cloudflare.
+`public/spike/` is a diagnostic page used to test USB mode and measure write speed.
 
-1. Crea il bucket R2: `npx wrangler r2 bucket create eva01loader`
-2. Proteggi l'admin con **Cloudflare Access** (Zero Trust → Access → Applications →
-   Self-hosted): dominio `eva01loader.fabrizio-benatti.it`, percorsi `admin` e `api/admin`,
-   regola "Allow" con la tua email.
-   Copia il **tag AUD** dell'applicazione e il dominio del team (`<team>.cloudflareaccess.com`)
-   in `ACCESS_AUD` e `ACCESS_TEAM_DOMAIN` di `wrangler.jsonc`.
-3. Facoltativo, accesso con token (utile per script o se Access non c'è):
-   `npx wrangler secret put ADMIN_TOKEN`. La pagina admin chiede il token se Access non
-   lascia passare.
-4. Pubblica dalla cartella `html/eva01loader`: `npx wrangler deploy`.
-   Il dominio personalizzato è in `routes`; la zona `fabrizio-benatti.it` deve essere
-   sullo stesso account Cloudflare.
+## Limits
 
-### Pubblicazione automatica da GitHub
-
-Il codice sta su <https://github.com/biccius/eva01loader>. Con **Workers Builds** ogni push su
-`main` viene pubblicato da Cloudflare:
-
-1. Pannello Cloudflare → R2 → crea il bucket `eva01loader` (una volta sola).
-2. Workers & Pages → Create → **Import a repository** → GitHub → `biccius/eva01loader`.
-   Nome del progetto `eva01loader` (deve coincidere con `name` in `wrangler.jsonc`),
-   comando di build vuoto, comando di deploy `npx wrangler deploy`, cartella radice `/`.
-3. Il dominio `eva01loader.fabrizio-benatti.it` viene creato dal deploy (`routes`).
-4. `ADMIN_TOKEN` va in Settings → Variables and Secrets come **Secret**: i segreti restano tra
-   un deploy e l'altro. Le variabili normali invece le comanda `wrangler.jsonc`: i valori di
-   `ACCESS_AUD` e `ACCESS_TEAM_DOMAIN` vanno scritti lì e committati (non sono segreti).
-
-Senza `ACCESS_*` e senza `ADMIN_TOKEN` l'admin risponde sempre 401: le API pubbliche
-(elenco preset, manifest, download) funzionano comunque.
-
-## Limiti noti
-
-- Un singolo file del preset può pesare al massimo 95 MB (limite delle richieste dei Worker).
-- Zip importati ed esportati senza ZIP64: massimo 4 GB e 65 534 file.
-- La scrittura sulla SD via USB MSC dipende dal firmware: fino alla 1.0.8 `usbmscsdmmc.cpp`
-  scriveva un settore alla volta (0,23 MB/s misurati); dalla build successiva scrive 8 settori
-  per volta. La pagina misura la velocità reale e la usa per le stime successive.
-- Entrando in modalità USB la spada scrive `eva01_info.json` sulla SD
-  (`fw_version`, `fw_build`, `fw_hash`, `device_id`). Con firmware più vecchi la pagina non sa
-  che versione c'è. `fw_hash` è lo SHA-256 dell'ELF che sta nei byte 0xB0–0xCF del `.bin`:
-  l'admin lo estrae al caricamento del firmware e il client lo usa per dire "già installato".
+- Max 95 MB per file in a preset.
+- Imported and exported zips: max 4 GB and 65,534 files (no ZIP64).
+- Writing to the SD over USB is slow: about 0.23 MB/s with firmware up to 1.0.7.
+  Firmware 1.0.8 writes several sectors at once and should be faster.
+- Free Cloudflare plan: 10 GB of R2 storage, 100,000 Worker requests per day.
