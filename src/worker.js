@@ -380,7 +380,8 @@ async function savePreset(request, env, id) {
   if (absent.length) throw new HttpError(409, `${absent.length} file non ancora caricati (es. ${absent[0].path})`);
 
   const index0 = await readIndex(env);
-  if (firmware && !resolveFirmware(index0, firmware)) throw new HttpError(400, `firmware ${firmware} non presente nella libreria`);
+  // "latest" segue la libreria e vale anche se ora e' vuota
+  if (firmware && firmware !== 'latest' && !resolveFirmware(index0, firmware)) throw new HttpError(400, `firmware ${firmware} non presente nella libreria`);
 
   const created = new Date().toISOString();
   const summary = summarize(clean);
