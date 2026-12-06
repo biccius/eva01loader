@@ -3,7 +3,8 @@
 
    Passi: browser -> preset -> spada in modalita' USB -> disco SD ->
    opzioni -> installazione -> firmware (facoltativo) -> fine.
-   Con "Solo firmware" si salta dalla modalita' USB direttamente al firmware.
+   Con "Solo firmware" si salta dalla modalita' USB direttamente al firmware;
+   con un preset si puo' aggiungere il firmware, installato dopo i file.
 
    Sulla SD resta eva01_preset.json con l'impronta di ogni file installato:
    la volta successiva si scrivono solo i file cambiati, e un'installazione
@@ -28,10 +29,10 @@ const STEPS = [
   { id: 'browser', label: 'Browser' },
   { id: 'preset', label: 'Preset' },
   { id: 'usb', label: 'Collega la spada' },
-  { id: 'sd', label: 'Disco della spada' },
+  { id: 'sd', label: 'Disco dei file' },
   { id: 'options', label: 'Cosa aggiornare' },
   { id: 'install', label: 'Installazione' },
-  { id: 'firmware', label: 'Firmware' },
+  { id: 'firmware', label: 'Disco del firmware' },
   { id: 'done', label: 'Fine' },
 ];
 
@@ -59,15 +60,26 @@ if (isDev()) $('#devBadge').classList.remove('hidden');
 // --------------------------------------------------------------------------
 function visibleSteps() {
   if (S.choice && S.choice.kind === 'firmware') return STEPS.filter(s => !['sd', 'options', 'install'].includes(s.id));
+  if (S.choice && !S.firmwareWanted) return STEPS.filter(s => s.id !== 'firmware');
   return STEPS;
+}
+
+// Firmware proposto con un preset: quello indicato dal preset, altrimenti
+// l'ultimo della libreria (l'utente puo' sempre aggiungerlo)
+function presetFirmware(p) {
+  return (p && p.firmware) || S.latestFirmware || null;
+}
+
+function renderSteps() {
+  const steps = visibleSteps();
+  const cur = steps.findIndex(s => s.id === S.step);
+  $('#steps').replaceChildren(...steps.map((s, i) =>
+    h('li', { class: i < cur ? 'done' : i === cur ? 'current' : '' }, s.label)));
 }
 
 function go(step) {
   S.step = step;
-  const steps = visibleSteps();
-  const cur = steps.findIndex(s => s.id === step);
-  $('#steps').replaceChildren(...steps.map((s, i) =>
-    h('li', { class: i < cur ? 'done' : i === cur ? 'current' : '' }, s.label)));
+  renderSteps();
   view.replaceChildren();
   window.scrollTo(0, 0);
   ({ browser: stepBrowser, preset: stepPreset, usb: stepUsb, sd: stepSd, options: stepOptions,
@@ -119,12 +131,25 @@ function stepBrowser() {
 // --------------------------------------------------------------------------
 async function stepPreset() {
   const list = h('div.cards', null, h('p.muted', null, 'Caricamento dei preset…'));
+  const fwChoice = h('div');
   const next = h('button.big', { disabled: !S.choice, onclick: () => go('usb') }, 'Avanti');
   view.append(panel(
     h('h2', null, 'Cosa vuoi installare?'),
-    h('p.muted', null, 'Scegli un preset: nel passo successivo potrai decidere quali parti installare (suoni, pagine web, configurazione, calibrazione, firmware).'),
+    h('p.muted', null, 'Scegli un preset: più avanti potrai decidere quali parti installare (suoni, pagine web, configurazione, calibrazione).'),
     list,
+    fwChoice,
     h('div.row.end', null, next)));
+
+  // Con un preset scelto: firmware si' o no (si installa dopo i file)
+  const renderFwChoice = () => {
+    const fw = S.choice && S.choice.kind === 'preset' ? presetFirmware(S.choice.preset) : null;
+    if (!fw) { fwChoice.replaceChildren(); return; }
+    const box = h('input', { type: 'checkbox', checked: S.firmwareWanted, onchange: e => { S.firmwareWanted = e.target.checked; S.fwUserSet = true; renderSteps(); } });
+    fwChoice.replaceChildren(h('div.panel.sub', null, h('label.check', null, box, h('span', null,
+      h('b', null, `Installa anche il firmware ${fw.version}`),
+      h('div.small.muted', null, 'Prima si installano i file del preset sul disco grande, poi il firmware sul disco piccolo: ',
+        'la pagina ti chiederà di scegliere un disco alla volta. Alla fine la spada si riavvia da sola.')))));
+  };
 
   try {
     if (!S.presets) {
@@ -138,10 +163,19 @@ async function stepPreset() {
   }
 
   const select = (choice, card) => {
+    const changed = !S.choice || S.choice.kind !== choice.kind || (choice.preset && S.choice.preset.id !== choice.preset.id);
     S.choice = choice;
     S.manifest = null;
+    if (changed) {
+      const fw = choice.kind === 'preset' ? presetFirmware(choice.preset) : null;
+      S.firmwareWanted = choice.kind === 'firmware' || !!(choice.preset && choice.preset.firmware);
+      S.firmwareVersion = fw ? fw.version : null;
+      S.fwUserSet = false;
+    }
     for (const c of list.children) c.classList.toggle('selected', c === card);
     next.disabled = false;
+    renderFwChoice();
+    renderSteps();
   };
   const cards = S.presets.map(p => {
     const sizes = COMPONENTS.filter(c => p.summary[c.id] && p.summary[c.id].count).map(c => c.label.toLowerCase()).join(', ');
@@ -164,6 +198,7 @@ async function stepPreset() {
     cards.push(card);
   }
   list.replaceChildren(...(cards.length ? cards : [h('p.muted', null, 'Al momento non ci sono preset disponibili.')]));
+  renderFwChoice();
 }
 
 // --------------------------------------------------------------------------
@@ -271,6 +306,7 @@ function stepSd() {
     h('h2', null, 'Scegli il disco della spada'),
     h('p', null, 'Premi il pulsante e, nella finestra che si apre, seleziona il disco grande della spada (quello con la cartella ', h('code', null, 'sounds'),
       ' e il file ', h('code', null, 'config.txt'), '), poi premi ', h('b', null, 'Seleziona cartella'), '. Chrome chiederà il permesso di modificare i file: rispondi ', h('b', null, 'Consenti'), '.'),
+    S.firmwareWanted ? h('p.small.muted', null, 'Il disco piccolo del firmware lo sceglierai dopo, quando i file saranno installati.') : null,
     h('div.row', null,
       h('button', { onclick: choose }, 'Scegli il disco…'),
       isDev() ? h('button.secondary', { onclick: async () => { await devSeed(); alert('Disco finto ricreato.'); } }, 'Ricrea disco finto') : null),
@@ -328,11 +364,17 @@ async function stepOptions() {
         backup: true,
       };
       for (const c of COMPONENTS) if (!groups[c.id].length) S.options[c.id] = 'skip';
-      const fw = S.manifest.firmwareInfo;
+      // La scelta del passo "preset" resta; se l'utente non l'ha toccata la
+      // si corregge con quello che dice la spada (gia' aggiornata / piu' vecchia)
+      const fw = S.manifest.firmwareInfo || S.latestFirmware;
       const devFw = S.sdState.info && S.sdState.info.fw_version;
-      S.firmwareWanted = !!(fw && !sameFirmware(fw) && devFw && cmpVersion(devFw, fw.version) < 0);
+      if (!S.fwUserSet && fw) {
+        if (sameFirmware(fw)) S.firmwareWanted = false;
+        else if (devFw && cmpVersion(devFw, fw.version) < 0) S.firmwareWanted = true;
+      }
       S.firmwareVersion = fw ? fw.version : null;
     }
+    renderSteps();
     renderOptions(groups);
   } catch (e) {
     status.replaceWith(msg('err', 'Preparazione non riuscita: ' + errText(e)), nav(back('sd'), h('button', { onclick: () => go('options') }, 'Riprova')));
@@ -394,11 +436,11 @@ function renderOptions(groups) {
   }
 
   // Firmware
-  const fw = man.firmwareInfo;
+  const fw = man.firmwareInfo || S.latestFirmware;
   const devFw = S.sdState.info && S.sdState.info.fw_version;
   let fwBlock = null;
   if (fw) {
-    const box = h('input', { type: 'checkbox', checked: S.firmwareWanted, onchange: e => { S.firmwareWanted = e.target.checked; } });
+    const box = h('input', { type: 'checkbox', checked: S.firmwareWanted, onchange: e => { S.firmwareWanted = e.target.checked; S.fwUserSet = true; renderSteps(); } });
     const needed = man.minFirmware && devFw && cmpVersion(devFw, man.minFirmware) < 0;
     fwBlock = h('div.stack', null,
       h('label.check', null, box, h('span', null, h('b', null, `Aggiorna anche il firmware alla versione ${fw.version}`),
@@ -805,7 +847,7 @@ function stepDone() {
       fwDone && S.fwRebooted ? null : h('li', null, fwDone
         ? 'Scollega il cavo. Se la spada non si è riavviata da sola, spegnila e riaccendila.'
         : 'Scollega il cavo e riavvia la spada: si esce dalla modalità USB solo riavviando.')),
-    nav(h('span'), h('button.secondary', { onclick: () => { S.choice = null; S.manifest = null; S.options = null; S.sd = null; S.report = []; S.fwRebooted = false; go('preset'); } }, 'Ricomincia'))));
+    nav(h('span'), h('button.secondary', { onclick: () => { S.choice = null; S.manifest = null; S.options = null; S.sd = null; S.report = []; S.fwRebooted = false; S.firmwareWanted = false; S.fwUserSet = false; go('preset'); } }, 'Ricomincia'))));
 }
 
 go('browser');
