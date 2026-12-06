@@ -19,6 +19,7 @@ import { pickDisk, ensurePermission, readFile, readJson, writeFile, removeFile, 
 import { makeZipBlob } from './lib/zip.js';
 import { checkFirmware } from './lib/esp.js';
 import { isDev, devSeed } from './lib/dev.js';
+import { artFrame, icon, LOGO } from './lib/art.js';
 
 const view = $('#view');
 const ESPRESSIF_VID = 0x303A;
@@ -54,6 +55,7 @@ const S = {
 };
 
 if (isDev()) $('#devBadge').classList.remove('hidden');
+$('.brand').insertAdjacentHTML('afterbegin', LOGO);
 
 // --------------------------------------------------------------------------
 // Navigazione
@@ -74,7 +76,7 @@ function renderSteps() {
   const steps = visibleSteps();
   const cur = steps.findIndex(s => s.id === S.step);
   $('#steps').replaceChildren(...steps.map((s, i) =>
-    h('li', { class: i < cur ? 'done' : i === cur ? 'current' : '' }, s.label)));
+    h('li', { class: i < cur ? 'done' : i === cur ? 'current' : '', 'data-n': String(i + 1) }, s.label)));
 }
 
 function go(step) {
@@ -89,7 +91,8 @@ function go(step) {
 const panel = (...children) => h('div.panel.stack', null, ...children);
 const msg = (kind, ...children) => h(`div.msg.${kind}`, null, ...children);
 const nav = (...buttons) => h('div.row.between', { style: 'margin-top:16px' }, ...buttons);
-const back = to => h('button.secondary', { onclick: () => go(to) }, 'Indietro');
+const back = to => h('button.secondary', { onclick: () => go(to) }, icon('back'), 'Indietro');
+const fwd = (label, onclick, attrs = {}) => h('button.big', { onclick, ...attrs }, label, icon('arrow'));
 
 // --------------------------------------------------------------------------
 // Porta seriale: conferma che la spada e' collegata in modalita' USB
@@ -98,6 +101,7 @@ function setSerial(connected) {
   S.serial.connected = connected;
   const badge = $('#serialBadge');
   badge.classList.remove('hidden');
+  badge.classList.toggle('on', connected);
   badge.firstElementChild.className = 'status-dot' + (connected ? ' ok' : '');
   badge.lastElementChild.textContent = connected ? 'spada collegata' : 'spada non rilevata';
   document.dispatchEvent(new CustomEvent('serialchange'));
@@ -132,23 +136,28 @@ function stepBrowser() {
 async function stepPreset() {
   const list = h('div.cards', null, h('p.muted', null, 'Caricamento dei preset…'));
   const fwChoice = h('div');
-  const next = h('button.big', { disabled: !S.choice, onclick: () => go('usb') }, 'Avanti');
+  const next = fwd('Avanti', () => go('usb'), { disabled: !S.choice });
   view.append(panel(
     h('h2', null, 'Cosa vuoi installare?'),
-    h('p.muted', null, 'Scegli un preset: più avanti potrai decidere quali parti installare (suoni, pagine web, configurazione, calibrazione).'),
+    h('p.lead', null, 'Scegli un preset per la tua spada. Dopo potrai decidere parte per parte cosa installare: suoni, pagine web, configurazione e calibrazione.'),
     list,
     fwChoice,
-    h('div.row.end', null, next)));
+    h('div.row.end', { style: 'margin-top:22px' }, next)));
 
   // Con un preset scelto: firmware si' o no (si installa dopo i file)
   const renderFwChoice = () => {
     const fw = S.choice && S.choice.kind === 'preset' ? presetFirmware(S.choice.preset) : null;
     if (!fw) { fwChoice.replaceChildren(); return; }
-    const box = h('input', { type: 'checkbox', checked: S.firmwareWanted, onchange: e => { S.firmwareWanted = e.target.checked; S.fwUserSet = true; renderSteps(); } });
-    fwChoice.replaceChildren(h('div.panel.sub', null, h('label.check', null, box, h('span', null,
-      h('b', null, `Installa anche il firmware ${fw.version}`),
-      h('div.small.muted', null, 'Prima si installano i file del preset sul disco grande, poi il firmware sul disco piccolo: ',
-        'la pagina ti chiederà di scegliere un disco alla volta. Alla fine la spada si riavvia da sola.')))));
+    const row = h('label.fwopt');
+    const box = h('input', { type: 'checkbox', checked: S.firmwareWanted, onchange: e => {
+      S.firmwareWanted = e.target.checked; S.fwUserSet = true; row.classList.toggle('on', S.firmwareWanted); renderSteps();
+    } });
+    row.classList.toggle('on', S.firmwareWanted);
+    row.append(icon('firmware', 'big'),
+      h('div.txt', null, h('b', null, `Installa anche il firmware ${fw.version}`),
+        h('div.flowline', null, h('span.pill', null, '1 · file sul disco grande'), icon('arrow'), h('span.pill', null, '2 · firmware sul disco piccolo'), icon('arrow'), h('span.pill', null, 'la spada si riavvia'))),
+      h('span.switch', null, box, h('span')));
+    fwChoice.replaceChildren(row);
   };
 
   try {
@@ -177,23 +186,30 @@ async function stepPreset() {
     renderFwChoice();
     renderSteps();
   };
+  const tick = () => h('span.tick', null, icon('check'));
   const cards = S.presets.map(p => {
-    const sizes = COMPONENTS.filter(c => p.summary[c.id] && p.summary[c.id].count).map(c => c.label.toLowerCase()).join(', ');
     const total = Object.values(p.summary).reduce((s, x) => s + x.size, 0);
+    const chips = COMPONENTS.filter(c => p.summary[c.id] && p.summary[c.id].count).map(c =>
+      h('span.chip', null, icon(c.id), c.kind === 'folder' ? `${c.label} · ${p.summary[c.id].count}` : c.label));
+    if (p.firmware) chips.push(h('span.chip.fw', null, icon('firmware'), `Firmware ${p.firmware.version}`));
     const card = h('button.card', { onclick: () => select({ kind: 'preset', preset: p }, card) },
+      tick(),
+      h('div.kind', null, icon('sounds'), 'Preset'),
       h('h3', null, p.name),
-      p.description ? h('p.small', null, p.description) : null,
-      h('p.small.muted', null, `${fmtBytes(total)} · ${sizes}`),
-      p.firmware ? h('p.small.muted', null, `Firmware ${p.firmware.version}`) : null,
-      h('p.small.muted', null, `Versione ${p.version} del ${fmtDate(p.created)}`));
+      p.description ? h('p.small', { style: 'color:#c2ccd8' }, p.description) : null,
+      h('div.chips', null, chips),
+      h('div.meta', null, h('span', null, `Versione ${p.version} · ${fmtDate(p.created)}`), h('span', null, fmtBytes(total))));
     if (S.choice && S.choice.kind === 'preset' && S.choice.preset.id === p.id) card.classList.add('selected');
     return card;
   });
   if (S.latestFirmware) {
     const card = h('button.card', { onclick: () => select({ kind: 'firmware' }, card) },
-      h('h3', null, 'Solo firmware'),
-      h('p.small', null, 'Aggiorna il programma della spada senza toccare suoni e impostazioni.'),
-      h('p.small.muted', null, `Ultima versione: ${S.latestFirmware.version}`));
+      tick(),
+      h('div.kind', null, icon('firmware'), 'Solo firmware'),
+      h('h3', null, 'Aggiorna il programma della spada'),
+      h('p.small', { style: 'color:#c2ccd8' }, 'Suoni, pagine web e impostazioni restano come sono.'),
+      h('div.chips', null, h('span.chip.fw', null, icon('firmware'), `Ultima versione ${S.latestFirmware.version}`)),
+      h('div.meta', null, h('span', null, 'Si usa solo il disco piccolo'), h('span', null, fmtBytes(S.latestFirmware.size))));
     if (S.choice && S.choice.kind === 'firmware') card.classList.add('selected');
     cards.push(card);
   }
@@ -202,40 +218,88 @@ async function stepPreset() {
 }
 
 // --------------------------------------------------------------------------
-// 3. Modalita' USB
+// 3. Modalita' USB: guida in quattro sotto-passi illustrati
 // --------------------------------------------------------------------------
+const USB_GUIDE = [
+  { art: 'power', short: 'Accendi',
+    title: 'Accendi la spada',
+    text: ['Accendi la spada come fai di solito e ', h('b', null, 'lascia la lama spenta'), '.'],
+    tip: 'Se la lama è accesa, spegnila prima di andare avanti.' },
+  { art: 'hold', short: 'Tieni premuto',
+    title: 'Tieni premuto il pulsante per 3 secondi',
+    text: ['Tieni il dito sul pulsante finché senti il ', h('b', null, 'suono della modalità USB'),
+      '. Poi lascia: la lama si accende ', h('b', null, 'piano, di blu, e pulsa'), '.'],
+    tip: 'Due clic veloci attivano invece il WiFi: in quel caso spegni la spada e riprova.' },
+  { art: 'cable', short: 'Collega',
+    title: 'Collega la spada al computer',
+    text: ['Usa un ', h('b', null, 'cavo USB-C adatto ai dati'), ' e collegalo direttamente al computer.'],
+    tip: 'Alcuni cavi servono solo per la ricarica: se non succede niente, prova un altro cavo.' },
+  { art: 'drives', short: 'Due dischi',
+    title: 'Aspetta i due dischi della spada',
+    text: ['Dopo qualche secondo Windows mostra ', h('b', null, 'due nuovi dischi'), ': uno grande con i file della spada ',
+      '(sounds, config.txt) e uno piccolo con FIRMWARE.BIN. Le lettere (E:, F:…) possono essere diverse.'],
+    tip: 'Se Windows propone di analizzare e correggere il disco, scegli «Continua senza analizzare».' },
+];
+
 function stepUsb() {
+  if (S.usbSub == null) S.usbSub = 0;
+  if (S.serial.connected) S.usbSub = USB_GUIDE.length - 1;
+  const seen = new Set([S.usbSub]);
+  const host = h('div');
   const detected = h('div');
-  const refresh = () => {
+  const dots = h('div.dots');
+
+  const refreshDetect = () => {
+    if (S.usbSub !== USB_GUIDE.length - 1) { detected.replaceChildren(); return; }
     if (isDev()) {
-      detected.replaceChildren(msg('info', 'Modalità sviluppo: la spada è simulata.'));
+      detected.replaceChildren(msg('info', icon('info'), 'Modalità sviluppo: la spada è simulata.'));
     } else if (!S.serial.supported) {
-      detected.replaceChildren(msg('info', 'Questo browser non può rilevare la spada da solo: quando vedi i dischi in Esplora risorse, vai avanti.'));
+      detected.replaceChildren(msg('info', icon('info'), 'Questo browser non può rilevare la spada da solo: quando vedi i dischi in Esplora risorse, vai avanti.'));
     } else if (S.serial.connected) {
       detected.replaceChildren(msg('ok', h('span.status-dot.ok'), h('b', null, 'Spada rilevata in modalità USB.'), ' Puoi andare avanti.'));
     } else {
-      detected.replaceChildren(msg('info', h('span.status-dot.wait'), 'In attesa della spada… ',
-        h('button.secondary', { onclick: requestSerial, style: 'margin-left:8px' }, 'Rileva la spada'),
-        h('div.small.muted', { style: 'margin-top:6px' }, 'Il browser chiede il permesso di vedere la spada: scegli la voce "USB JTAG/serial" o "Lightsaber" (Espressif) e premi Connetti. Serve solo la prima volta.')));
+      detected.replaceChildren(msg('info', h('span.status-dot.wait'), h('span', null, 'In attesa della spada… '),
+        h('button.secondary', { onclick: requestSerial }, icon('usb'), 'Rileva la spada'),
+        h('div.small.muted', { style: 'flex-basis:100%' }, 'Il browser chiede il permesso di vedere la spada: scegli la voce "USB JTAG/serial" o "Lightsaber" (Espressif) e premi Connetti. Serve solo la prima volta.')));
     }
   };
-  const onChange = () => { if (S.step === 'usb') refresh(); };
-  document.addEventListener('serialchange', onChange);
-  refresh();
 
+  const show = i => {
+    S.usbSub = i;
+    seen.add(i);
+    const g = USB_GUIDE[i];
+    const last = i === USB_GUIDE.length - 1;
+    dots.replaceChildren(...USB_GUIDE.map((s, k) =>
+      h('button', { class: (k === i ? 'on' : '') + (seen.has(k) ? ' seen' : ''), onclick: () => show(k) }, `${k + 1} · ${s.short}`)));
+    host.replaceChildren(h('div.guide', null,
+      artFrame(g.art),
+      h('div.text', null,
+        h('div.num', null, `Passo ${i + 1} di ${USB_GUIDE.length}`),
+        h('h3', null, g.title),
+        h('p', null, ...g.text),
+        g.tip ? h('div.tip', null, icon('warn'), h('span', null, g.tip)) : null)));
+    refreshDetect();
+    navBox.replaceChildren(...nav(
+      h('button.secondary', { onclick: () => (i ? show(i - 1) : go('preset')) }, icon('back'), 'Indietro'),
+      last ? fwd('Avanti', leave) : fwd('Fatto', () => show(i + 1))).childNodes);
+  };
+  const leave = () => {
+    document.removeEventListener('serialchange', onChange);
+    go(S.choice.kind === 'firmware' ? 'firmware' : 'sd');
+  };
+  const onChange = () => {
+    if (S.step !== 'usb') return;
+    if (S.serial.connected && S.usbSub !== USB_GUIDE.length - 1) show(USB_GUIDE.length - 1);
+    else refreshDetect();
+  };
+  document.addEventListener('serialchange', onChange);
+
+  const navBox = h('div.row.between', { style: 'margin-top:20px' });
   view.append(panel(
     h('h2', null, 'Metti la spada in modalità USB'),
-    h('ol.instr', null,
-      h('li', null, h('b', null, 'Accendi la spada'), ' e lascia la lama spenta.'),
-      h('li', null, h('b', null, 'Tieni premuto il pulsante'), ' finché senti il suono della modalità USB e la lama inizia a pulsare di blu.'),
-      h('li', null, h('b', null, 'Collega la spada al computer'), ' con un cavo USB-C adatto ai dati (alcuni cavi servono solo per la ricarica e non funzionano).'),
-      h('li', null, 'Dopo qualche secondo Windows mostra ', h('b', null, 'due nuovi dischi'),
-        ': uno grande con i file della spada (sounds, config.txt) e uno piccolo con FIRMWARE.BIN. Se Windows propone di analizzarli o ripararli, rispondi di no.')),
-    detected,
-    nav(back('preset'), h('button.big', { onclick: () => {
-      document.removeEventListener('serialchange', onChange);
-      go(S.choice.kind === 'firmware' ? 'firmware' : 'sd');
-    } }, 'Avanti'))));
+    h('p.lead', null, 'Quattro gesti, poi il computer vede la spada come due dischi.'),
+    host, detected, dots, navBox));
+  show(S.usbSub);
 }
 
 async function requestSerial() {
@@ -252,7 +316,7 @@ async function requestSerial() {
 // --------------------------------------------------------------------------
 function stepSd() {
   const out = h('div');
-  const next = h('button.big', { disabled: !S.sd, onclick: () => go('options') }, 'Avanti');
+  const next = fwd('Avanti', () => go('options'), { disabled: !S.sd });
 
   const choose = async () => {
     let dir;
@@ -287,7 +351,7 @@ function stepSd() {
           !cfg ? 'config.txt' : '', !cfg && !sounds ? ' e ' : '', !sounds ? 'la cartella sounds' : '', ').',
           h('div', { style: 'margin-top:8px' }, h('label.check', null, ok, h('span', null, 'È la scheda della spada (per esempio una scheda nuova e vuota): continua lo stesso')))));
       } else {
-        show.push(msg('ok', h('b', null, 'Scheda della spada riconosciuta.')));
+        show.push(msg('ok', icon('check'), h('b', null, `Scheda della spada riconosciuta: ${dir.name}`)));
         next.disabled = false;
       }
       show.push(h('p.small.muted', null,
@@ -303,12 +367,18 @@ function stepSd() {
   };
 
   view.append(panel(
-    h('h2', null, 'Scegli il disco della spada'),
-    h('p', null, 'Premi il pulsante e, nella finestra che si apre, seleziona il disco grande della spada (quello con la cartella ', h('code', null, 'sounds'),
-      ' e il file ', h('code', null, 'config.txt'), '), poi premi ', h('b', null, 'Seleziona cartella'), '. Chrome chiederà il permesso di modificare i file: rispondi ', h('b', null, 'Consenti'), '.'),
-    S.firmwareWanted ? h('p.small.muted', null, 'Il disco piccolo del firmware lo sceglierai dopo, quando i file saranno installati.') : null,
-    h('div.row', null,
-      h('button', { onclick: choose }, 'Scegli il disco…'),
+    h('h2', null, 'Scegli il disco grande della spada'),
+    h('p.lead', null, 'Premi il pulsante qui sotto: si apre la finestra di Chrome per scegliere una cartella.'),
+    h('div.guide', null,
+      artFrame('picker', 'sd'),
+      h('div.text', null,
+        h('ol.instr', null,
+          h('li', null, 'A sinistra clicca il ', h('b', null, 'disco grande'), ' della spada, quello con la cartella ', h('code', null, 'sounds'), ' e il file ', h('code', null, 'config.txt'), '.'),
+          h('li', null, 'Premi ', h('b', null, 'Seleziona cartella'), '.'),
+          h('li', null, 'Chrome chiede il permesso di modificare i file: conferma con il ', h('b', null, 'pulsante blu'), '.')),
+        S.firmwareWanted ? h('div.tip', null, icon('info'), h('span', null, 'Il disco piccolo del firmware lo sceglierai dopo, quando i file saranno installati.')) : null)),
+    h('div.row', { style: 'margin-top:18px' },
+      h('button.big', { onclick: choose }, icon('disk'), 'Scegli il disco…'),
       isDev() ? h('button.secondary', { onclick: async () => { await devSeed(); alert('Disco finto ricreato.'); } }, 'Ricrea disco finto') : null),
     out,
     nav(back('usb'), next)));
@@ -329,10 +399,17 @@ async function hasDir(dir, name) {
 // 5. Opzioni
 // --------------------------------------------------------------------------
 const MODES = {
-  folder: [['skip', 'Non toccare'], ['update', 'Aggiorna (aggiunge e sostituisce)'], ['replace', 'Sostituisci tutto (cancella i file in più)']],
-  config: [['skip', 'Non toccare'], ['merge', 'Unisci (tieni le impostazioni di questa spada)'], ['replace', 'Sostituisci']],
+  folder: [['skip', 'Non toccare'], ['update', 'Aggiorna'], ['replace', 'Sostituisci tutto']],
+  config: [['skip', 'Non toccare'], ['merge', 'Unisci'], ['replace', 'Sostituisci']],
   file:   [['skip', 'Non toccare'], ['replace', 'Sostituisci']],
   other:  [['skip', 'Non toccare'], ['update', 'Aggiorna']],
+};
+// Spiegazione breve della modalita' scelta
+const MODE_HINT = {
+  update: 'Aggiunge i file nuovi e sostituisce quelli cambiati, senza cancellare nulla.',
+  replace_folder: 'Rende la cartella identica a quella del preset: i file in più vengono cancellati.',
+  merge: 'Prende la configurazione del preset ma tiene le impostazioni proprie di questa spada.',
+  replace_config: 'Usa la configurazione del preset così com\'è.',
 };
 
 async function stepOptions() {
@@ -387,6 +464,7 @@ function renderOptions(groups) {
   const summaryBox = h('div');
   const rows = [];
 
+  const stat = (value, label) => h('div.stat', null, h('b', null, value), h('span', null, label));
   const update = () => {
     S.plan = computePlan(man, groups, o);
     for (const r of rows) r.refresh();
@@ -395,42 +473,56 @@ function renderOptions(groups) {
     const seconds = p.totals.writeBytes / speed + p.totals.checkBytes / (speed * 4) + p.totals.del * 0.3;
     summaryBox.replaceChildren(
       p.totals.write + p.totals.check + p.totals.del === 0
-        ? msg('ok', 'La scheda è già aggiornata per le parti scelte: non c\'è niente da scrivere.')
-        : msg('info', h('b', null, `Da scrivere: ${p.totals.write} file, ${fmtBytes(p.totals.writeBytes)}`),
-          p.totals.check ? ` · da controllare: ${p.totals.check} file` : '',
-          p.totals.del ? ` · da cancellare: ${p.totals.del} file` : '',
-          h('div', null, `Tempo stimato: circa ${fmtDuration(seconds)}. La scrittura sulla spada è lenta: lascia la spada collegata fino alla fine.`)));
+        ? msg('ok', icon('check'), 'La scheda è già aggiornata per le parti scelte: non c\'è niente da scrivere.')
+        : h('div', null,
+          h('div.summary', null,
+            stat(`${p.totals.write}`, `file da scrivere · ${fmtBytes(p.totals.writeBytes)}`),
+            p.totals.check ? stat(`${p.totals.check}`, 'file da controllare') : null,
+            p.totals.del ? stat(`${p.totals.del}`, 'file da cancellare') : null,
+            stat(`≈ ${fmtDuration(seconds)}`, 'tempo stimato')),
+          h('p.small.muted', null, 'La scrittura sulla spada è lenta: lasciala collegata fino alla fine.')));
   };
 
   for (const c of COMPONENTS) {
     const files = groups[c.id];
-    const select = h('select', { disabled: !files.length, onchange: e => { o[c.id] = e.target.value; update(); } },
-      MODES[c.kind].map(([v, label]) => h('option', { value: v }, label)));
-    select.value = o[c.id];
+    const seg = h('div.seg');
     const detail = h('div.detail');
     const row = h('div.comp', null,
+      icon(c.id),
       h('div', null, h('span.what', null, c.label), ' ', h('span.small.muted', null, c.detail)),
-      select, detail);
+      seg, detail);
+    const drawSeg = () => seg.replaceChildren(...MODES[c.kind].map(([v, label]) => h('button', {
+      type: 'button', disabled: !files.length,
+      class: (o[c.id] === v ? 'on' : '') + (o[c.id] === v && v === 'replace' && (c.kind === 'folder' || c.id === 'calib') ? ' danger' : ''),
+      onclick: () => { o[c.id] = v; update(); },
+    }, label)));
     row.refresh = () => {
+      drawSeg();
+      row.classList.toggle('off', !files.length);
+      row.classList.toggle('active', !!files.length && o[c.id] !== 'skip');
       if (!files.length) { detail.textContent = 'Non incluso in questo preset.'; return; }
       const s = S.plan.perComp[c.id];
       const parts = [];
-      if (o[c.id] === 'skip') parts.push('Resta com\'è sulla spada.');
+      const mode = o[c.id];
+      if (mode === 'skip') parts.push('Resta com\'è sulla spada.');
       else {
-        if (s.write) parts.push(`${s.write} da scrivere (${fmtBytes(s.writeBytes)})`);
-        if (s.check) parts.push(`${s.check} da controllare`);
-        if (s.same) parts.push(`${s.same} già uguali`);
-        if (s.del) parts.push(`${s.del} da cancellare`);
-        if (!parts.length) parts.push('Già aggiornato.');
+        const hint = MODE_HINT[mode] || MODE_HINT[`${mode}_${c.kind}`];
+        if (hint) parts.push(hint);
+        const n = [];
+        if (s.write) n.push(`${s.write} da scrivere (${fmtBytes(s.writeBytes)})`);
+        if (s.check) n.push(`${s.check} da controllare`);
+        if (s.same) n.push(`${s.same} già uguali`);
+        if (s.del) n.push(`${s.del} da cancellare`);
+        parts.push(n.length ? n.join(', ') + '.' : 'Già aggiornato.');
       }
-      if (c.id === 'config' && o.config === 'merge') {
+      if (c.id === 'config' && mode === 'merge') {
         parts.push(S.plan.configKept.length
-          ? `Dalla spada si tengono: ${S.plan.configKept.map(k => k.replace(/=.*$/, '')).slice(0, 8).join(', ')}${S.plan.configKept.length > 8 ? '…' : ''}`
+          ? `Dalla spada si tengono: ${S.plan.configKept.map(k => k.replace(/=.*$/, '')).slice(0, 8).join(', ')}${S.plan.configKept.length > 8 ? '…' : ''}.`
           : 'Nessuna impostazione della spada diversa da quelle del preset.');
       }
-      if (c.id === 'calib' && o.calib === 'replace') parts.push('Attenzione: la calibrazione è propria di ogni spada; sostituiscila solo se sai che serve.');
-      if (c.kind === 'folder' && o[c.id] === 'replace' && s.del) parts.push(`Esempio di file cancellato: ${s.delExample}`);
-      detail.textContent = parts.join(' · ');
+      if (c.id === 'calib' && mode === 'replace') parts.push('Attenzione: la calibrazione è propria di ogni spada; sostituiscila solo se sai che serve.');
+      if (c.kind === 'folder' && mode === 'replace' && s.del) parts.push(`Esempio di file cancellato: ${s.delExample}`);
+      detail.textContent = parts.join(' ');
     };
     rows.push(row);
   }
@@ -440,33 +532,43 @@ function renderOptions(groups) {
   const devFw = S.sdState.info && S.sdState.info.fw_version;
   let fwBlock = null;
   if (fw) {
-    const box = h('input', { type: 'checkbox', checked: S.firmwareWanted, onchange: e => { S.firmwareWanted = e.target.checked; S.fwUserSet = true; renderSteps(); } });
+    const row = h('label.fwopt', { class: 'fwopt' + (S.firmwareWanted ? ' on' : '') });
+    const box = h('input', { type: 'checkbox', checked: S.firmwareWanted, onchange: e => {
+      S.firmwareWanted = e.target.checked; S.fwUserSet = true; row.classList.toggle('on', S.firmwareWanted); renderSteps();
+    } });
     const needed = man.minFirmware && devFw && cmpVersion(devFw, man.minFirmware) < 0;
-    fwBlock = h('div.stack', null,
-      h('label.check', null, box, h('span', null, h('b', null, `Aggiorna anche il firmware alla versione ${fw.version}`),
+    row.append(icon('firmware', 'big'),
+      h('div.txt', null, h('b', null, `Aggiorna anche il firmware alla versione ${fw.version}`),
         h('div.small.muted', null,
           sameFirmware(fw) ? 'Questa versione è già installata sulla spada.'
             : devFw ? `Ora sulla spada: ${devFw}.` : 'Non è possibile sapere che versione c\'è ora sulla spada (firmware precedente alla 1.0.8).',
-          ' Il firmware si installa per ultimo: alla fine la spada si riavvia da sola.'))),
-      needed ? msg('warn', `Questo preset richiede almeno il firmware ${man.minFirmware}: aggiorna anche il firmware.`) : null);
+          ' Si installa per ultimo, sul disco piccolo: alla fine la spada si riavvia da sola.')),
+      h('span.switch', null, box, h('span')));
+    fwBlock = h('div', null, row,
+      needed ? msg('warn', icon('warn'), `Questo preset richiede almeno il firmware ${man.minFirmware}: aggiorna anche il firmware.`) : null);
   } else if (man.minFirmware) {
     fwBlock = h('p.small.muted', null, `Questo preset richiede almeno il firmware ${man.minFirmware}.`);
   }
 
-  const backupBox = h('input', { type: 'checkbox', checked: o.backup, onchange: e => { o.backup = e.target.checked; } });
+  const backupRow = h('label.fwopt', { class: 'fwopt' + (o.backup ? ' on' : '') });
+  const backupBox = h('input', { type: 'checkbox', checked: o.backup, onchange: e => { o.backup = e.target.checked; backupRow.classList.toggle('on', o.backup); } });
+  backupRow.append(icon('shield', 'big'),
+    h('div.txt', null, h('b', null, 'Copia di sicurezza'),
+      h('div.small.muted', null, 'Prima di iniziare scarica sul computer config.txt e calib.cfg di questa spada (consigliato).')),
+    h('span.switch', null, backupBox, h('span')));
 
   update();
   view.replaceChildren(panel(
-    h('h2', null, `Cosa aggiornare - ${man.name}`),
-    h('p.muted', null, 'Per ogni parte scegli cosa fare. "Aggiorna" scrive solo i file nuovi o cambiati; "Sostituisci tutto" rende la cartella identica a quella del preset, cancellando i file in più.'),
-    h('div', null, rows),
-    fwBlock ? h('div.panel.sub', null, fwBlock) : null,
-    h('label.check', null, backupBox, h('span', null, 'Salva sul computer una copia di config.txt e calib.cfg prima di iniziare (consigliato)')),
-    summaryBox,
-    nav(back('sd'), h('button.big', { onclick: () => {
+    h('h2', null, 'Cosa aggiornare'),
+    h('p.lead', null, `Preset «${man.name}». Per ogni parte scegli cosa fare: le modifiche si vedono subito nel riepilogo in fondo.`),
+    h('div.comps', null, rows),
+    fwBlock,
+    backupRow,
+    h('div', { style: 'margin-top:18px' }, summaryBox),
+    nav(back('sd'), fwd('Avvia', () => {
       if (S.plan.totals.write + S.plan.totals.check + S.plan.totals.del === 0) go(S.firmwareWanted ? 'firmware' : 'done');
       else go('install');
-    } }, 'Avvia'))));
+    }))));
 }
 
 // Cosa fare per ogni file, date le opzioni.
@@ -549,7 +651,11 @@ function computePlan(man, groups, o) {
 function stepInstall() {
   const title = h('h2', null, 'Installazione in corso');
   const line = h('div', null, 'Preparazione…');
-  const bar = h('div');
+  const barEl = h('div');
+  const pct = h('div.bigpct', null, '0%');
+  // runInstall scrive bar.style.width: la stessa percentuale va nel numero grande
+  const bar = { style: { set width(v) { barEl.style.width = v; pct.textContent = v; } } };
+  const art = artFrame('install', null, 'slim');
   const current = h('div.small.muted');
   const logBox = h('div.log.hidden');
   const stopBtn = h('button.secondary', { onclick: () => { stop = true; stopBtn.disabled = true; stopBtn.textContent = 'Interruzione dopo il file in corso…'; } }, 'Interrompi');
@@ -562,11 +668,13 @@ function stepInstall() {
     logBox.scrollTop = logBox.scrollHeight;
   };
 
-  const warning = msg('warn', h('b', null, 'Non scollegare la spada e non chiudere questa pagina'), ' finché l\'installazione non è terminata.');
+  const warning = msg('warn', icon('warn'), h('span', null, h('b', null, 'Non scollegare la spada e non chiudere questa pagina'), ' finché l\'installazione non è terminata.'));
   view.append(panel(
     title,
+    art,
     warning,
-    line, h('div.bar', null, bar), current,
+    h('div.row.between', { style: 'align-items:flex-end' }, h('div', null, line, current), pct),
+    h('div.bar', null, barEl),
     h('div.row.between', null,
       h('button.ghost', { onclick: () => logBox.classList.toggle('hidden') }, 'Dettagli'), stopBtn),
     logBox, footer));
@@ -579,21 +687,27 @@ function stepInstall() {
       window.removeEventListener('beforeunload', beforeUnload);
       stopBtn.remove();
       warning.remove();
+      art.classList.add('paused');
+      barEl.parentElement.classList.add('still');
       if (result.stopped) {
         title.textContent = 'Installazione interrotta';
         footer.replaceChildren(msg('warn', 'Quello che è già stato scritto è salvato. Riprendendo, la pagina continua da dove si era fermata.'),
           nav(h('button.secondary', { onclick: () => go('done') }, 'Chiudi'), h('button', { onclick: () => go('options') }, 'Riprendi')));
       } else {
         title.textContent = 'Installazione completata';
+        art.replaceWith(h('div.donehead', null, artFrame('done'), h('p.lead', { style: 'margin:0' }, S.firmwareWanted
+          ? 'I file sono sulla spada. Manca l\'ultimo passo: il firmware.' : 'I file sono sulla spada.')));
         footer.replaceChildren(msg('ok', `Scritti ${result.written} file (${fmtBytes(result.writtenBytes)})` +
           (result.deleted ? `, cancellati ${result.deleted}` : '') + (result.verifiedSame ? `, ${result.verifiedSame} erano già uguali` : '') + '.'),
-          nav(h('span'), h('button.big', { onclick: () => go(S.firmwareWanted ? 'firmware' : 'done') }, S.firmwareWanted ? 'Avanti: firmware' : 'Avanti')));
+          nav(h('span'), fwd(S.firmwareWanted ? 'Avanti: firmware' : 'Avanti', () => go(S.firmwareWanted ? 'firmware' : 'done'))));
       }
     })
     .catch(e => {
       window.removeEventListener('beforeunload', beforeUnload);
       stopBtn.remove();
       warning.remove();
+      art.classList.add('paused');
+      barEl.parentElement.classList.add('still');
       title.textContent = 'Installazione non riuscita';
       log('ERRORE: ' + errText(e), 'err');
       logBox.classList.remove('hidden');
@@ -743,7 +857,9 @@ async function runInstall(ui) {
 // --------------------------------------------------------------------------
 async function stepFirmware() {
   const body = h('div.stack', null, h('p.muted', null, 'Caricamento della libreria firmware…'));
-  view.append(panel(h('h2', null, 'Aggiorna il firmware'), body));
+  view.append(panel(h('h2', null, 'Aggiorna il firmware'),
+    h('p.lead', null, S.choice.kind === 'preset' ? 'Ultimo passo: ora si usa il disco piccolo della spada.' : 'Si usa solo il disco piccolo della spada.'),
+    body));
 
   let list;
   try { list = (await listFirmware()).firmware; } catch (e) {
@@ -758,7 +874,7 @@ async function stepFirmware() {
   select.value = preferred;
   const out = h('div');
   let fwDir = null;
-  const writeBtn = h('button.big', { disabled: true, onclick: () => flash() }, 'Installa il firmware');
+  const writeBtn = h('button.big', { disabled: true, onclick: () => flash() }, icon('firmware'), 'Installa il firmware');
   const bottomNav = nav(h('button.secondary', { onclick: () => go('done') }, 'Salta'), writeBtn);
 
   const choose = async () => {
@@ -769,7 +885,7 @@ async function stepFirmware() {
       if (cfg) { out.replaceChildren(msg('err', 'Questo è il disco con i file della spada. Scegli l\'altro, quello piccolo con FIRMWARE.BIN.')); return; }
       if (!bin) { out.replaceChildren(msg('err', `Il disco "${dir.name}" non contiene FIRMWARE.BIN. Scegli il disco piccolo della spada.`)); return; }
       fwDir = dir;
-      out.replaceChildren(msg('ok', 'Disco del firmware riconosciuto.'));
+      out.replaceChildren(msg('ok', icon('check'), h('b', null, `Disco del firmware riconosciuto: ${dir.name}`)));
       writeBtn.disabled = false;
     } catch (e) {
       if (e.name !== 'AbortError') out.replaceChildren(msg('err', 'Disco non accessibile: ' + errText(e)));
@@ -799,11 +915,12 @@ async function stepFirmware() {
       S.report.push(`Firmware ${fw.version} installato.`);
       S.fwRebooted = rebooted;
       bottomNav.remove();
+      fwArt.replaceWith(h('div.donehead', null, artFrame('done'), h('p.lead', { style: 'margin:0' }, `Firmware ${fw.version} installato.`)));
       out.replaceChildren(rebooted
         ? msg('ok', h('b', null, 'Firmware installato.'), ' La spada si è riavviata con la nuova versione.')
         : msg('info', h('b', null, 'Firmware scritto.'), isDev() ? ' (modalità sviluppo: nessun riavvio da attendere)'
           : ' Se la lama ha smesso di pulsare e la spada si è riavviata, l\'aggiornamento è riuscito. Se la spada è ancora in modalità USB, scollegala, riavviala e riprova.'),
-        nav(h('span'), h('button.big', { onclick: () => go('done') }, 'Avanti')));
+        nav(h('span'), fwd('Avanti', () => go('done'))));
     } catch (e) {
       out.replaceChildren(msg('err', 'Aggiornamento non riuscito: ' + errText(e)),
         h('p.small.muted', null, 'Il firmware precedente resta installato: la spada continua a funzionare. Scollegala, rimettila in modalità USB e riprova.'));
@@ -812,12 +929,18 @@ async function stepFirmware() {
     }
   };
 
+  const fwArt = h('div.guide', null,
+    artFrame('picker', 'fw'),
+    h('div.text', null,
+      h('ol.instr', null,
+        h('li', null, 'Premi ', h('b', null, 'Scegli il disco del firmware'), '.'),
+        h('li', null, 'A sinistra clicca il ', h('b', null, 'disco piccolo'), ', quello che contiene solo ', h('code', null, 'FIRMWARE.BIN'), '.'),
+        h('li', null, 'Premi ', h('b', null, 'Seleziona cartella'), ' e conferma il permesso con il ', h('b', null, 'pulsante blu'), '.')),
+      h('div.tip', null, icon('info'), h('span', null, 'La pagina sostituisce FIRMWARE.BIN: la spada si aggiorna e si riavvia da sola, uscendo dalla modalità USB.'))));
   body.replaceChildren(
+    fwArt,
     h('label.field', null, h('span', null, 'Versione da installare'), select),
-    h('p', null, 'La spada mostra anche un secondo disco, piccolo, che contiene solo ', h('code', null, 'FIRMWARE.BIN'),
-      '. Sceglilo qui sotto: la pagina sostituisce quel file e la spada si aggiorna e si riavvia da sola.'),
-    S.choice.kind === 'preset' ? h('p.small.muted', null, 'Dopo il riavvio la spada esce dalla modalità USB: per questo il firmware si installa per ultimo.') : null,
-    h('div.row', null, h('button', { onclick: choose }, 'Scegli il disco del firmware…')),
+    h('div.row', null, h('button.big', { onclick: choose }, icon('disk'), 'Scegli il disco del firmware…')),
     out,
     bottomNav);
 }
@@ -838,16 +961,17 @@ async function waitForReboot(since, timeout) {
 function stepDone() {
   const fwDone = S.report.some(r => r.startsWith('Firmware'));
   view.append(panel(
-    h('h2', null, 'Fatto'),
-    S.report.length ? h('ul', null, S.report.map(r => h('li', null, r))) : h('p.muted', null, 'Nessuna modifica fatta alla spada.'),
-    h('h3', null, 'Per finire'),
+    h('div.donehead', null, artFrame('done'), h('div', null,
+      h('h2', null, S.report.length ? 'Fatto!' : 'Nessuna modifica'),
+      S.report.length ? h('ul', { style: 'margin:0;padding-left:18px' }, S.report.map(r => h('li', null, r))) : h('p.muted', null, 'Nessuna modifica fatta alla spada.'))),
+    h('h3', { style: 'margin-top:24px' }, 'Per finire'),
     h('ol.instr', null,
       fwDone && S.fwRebooted ? h('li', null, 'La spada si è già riavviata con il nuovo firmware: puoi scollegare il cavo.')
         : h('li', null, 'In Windows, usa ', h('b', null, 'Rimozione sicura dell\'hardware'), ' (icona della chiavetta vicino all\'orologio) ed espelli il disco della spada.'),
       fwDone && S.fwRebooted ? null : h('li', null, fwDone
         ? 'Scollega il cavo. Se la spada non si è riavviata da sola, spegnila e riaccendila.'
         : 'Scollega il cavo e riavvia la spada: si esce dalla modalità USB solo riavviando.')),
-    nav(h('span'), h('button.secondary', { onclick: () => { S.choice = null; S.manifest = null; S.options = null; S.sd = null; S.report = []; S.fwRebooted = false; S.firmwareWanted = false; S.fwUserSet = false; go('preset'); } }, 'Ricomincia'))));
+    nav(h('span'), h('button.secondary', { onclick: () => { S.choice = null; S.manifest = null; S.options = null; S.sd = null; S.report = []; S.fwRebooted = false; S.firmwareWanted = false; S.fwUserSet = false; S.usbSub = 0; go('preset'); } }, 'Ricomincia'))));
 }
 
 go('browser');
