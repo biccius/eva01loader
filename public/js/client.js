@@ -15,11 +15,12 @@
 import { $, h, fmtBytes, fmtDuration, fmtDate, sha256Hex, cmpVersion, errText, saveBlob, sleep } from './lib/util.js';
 import { COMPONENTS, COMPONENT, classifyPath, groupFiles, mergeConfig, DEFAULT_CONFIG_KEEP, MARKER_FILE, INFO_FILE, MANIFEST_FORMAT } from './lib/model.js';
 import { listPresets, getPreset, listFirmware, downloadBlob } from './lib/api.js';
-import { pickDisk, ensurePermission, readFile, readJson, writeFile, removeFile, scanTree, removeEmptyDirs } from './lib/fsx.js';
+import { pickDisk, ensurePermission, readFile, readJson, writeFile, removeFile, scanTree, removeEmptyDirs, probeBlockedNames } from './lib/fsx.js';
 import { makeZipBlob } from './lib/zip.js';
 import { checkFirmware } from './lib/esp.js';
 import { isDev, devSeed } from './lib/dev.js';
 import { artFrame, icon, LOGO } from './lib/art.js';
+import { log as reg, fileLines, startLog } from './lib/logbox.js';
 
 const view = $('#view');
 const ESPRESSIF_VID = 0x303A;
@@ -56,6 +57,7 @@ const S = {
 
 if (isDev()) $('#devBadge').classList.remove('hidden');
 $('.brand').insertAdjacentHTML('afterbegin', LOGO);
+startLog('EVA01 Loader - pagina utente' + (isDev() ? ' (sviluppo)' : ''));
 
 // --------------------------------------------------------------------------
 // Navigazione
@@ -165,9 +167,12 @@ async function stepPreset() {
       const r = await listPresets();
       S.presets = r.presets;
       S.latestFirmware = r.latestFirmware;
+      reg.info(`Preset pubblicati: ${S.presets.length}; ultimo firmware: ${S.latestFirmware ? S.latestFirmware.version : 'nessuno'}`,
+        S.presets.map(p => `${p.id} v${p.version} "${p.name}" ` + Object.entries(p.summary).filter(([, x]) => x.count).map(([k, x]) => `${k}:${x.count}`).join(' ')));
     }
   } catch (e) {
     list.replaceChildren(msg('err', 'Il server non risponde: ' + errText(e) + '. Controlla la connessione e ricarica la pagina.'));
+    reg.error('Elenco dei preset', e);
     return;
   }
 
@@ -183,6 +188,9 @@ async function stepPreset() {
     }
     for (const c of list.children) c.classList.toggle('selected', c === card);
     next.disabled = false;
+    if (changed) reg.info(choice.kind === 'firmware' ? 'Scelto: solo firmware'
+      : `Scelto il preset "${choice.preset.name}" (${choice.preset.id}) v${choice.preset.version}` +
+        (presetFirmware(choice.preset) ? `, firmware proposto ${presetFirmware(choice.preset).version}` : ', nessun firmware'));
     renderFwChoice();
     renderSteps();
   };
@@ -227,7 +235,7 @@ const USB_GUIDE = [
     tip: 'Se la lama è accesa, spegnila prima di andare avanti.' },
   { art: 'hold', short: 'Tieni premuto',
     title: 'Tieni premuto il pulsante per 3 secondi',
-    text: ['Tieni il dito sul pulsante finché senti il ', h('b', null, 'suono della modalità USB'),
+    text: ['Il pulsante è sul ', h('b', null, 'fondo dell’impugnatura'), '. Tienilo premuto finché senti il ', h('b', null, 'suono della modalità USB'),
       '. Poi lascia: la lama si accende ', h('b', null, 'piano, di blu, e pulsa'), '.'],
     tip: 'Due clic veloci attivano invece il WiFi: in quel caso spegni la spada e riprova.' },
   { art: 'cable', short: 'Collega',
@@ -337,6 +345,7 @@ function stepSd() {
     S.sdState = null;
     try {
       const [cfg, sounds, fwbin] = await Promise.all([readFile(dir, 'config.txt'), hasDir(dir, 'sounds'), readFile(dir, 'FIRMWARE.BIN')]);
+      reg.info(`Disco scelto: "${dir.name}" - config.txt ${cfg ? cfg.size + ' B' : 'assente'}, cartella sounds ${sounds ? 'presente' : 'assente'}${fwbin ? ', contiene FIRMWARE.BIN' : ''}`);
       if (fwbin && !cfg) {
         out.replaceChildren(msg('err', 'Questo è il disco piccolo del firmware (contiene FIRMWARE.BIN). Scegli l\'altro disco, quello con la cartella sounds e config.txt.'));
         return;
@@ -360,9 +369,13 @@ function stepSd() {
       if (info && info.fw_version) show.push(h('p.small.muted', null, `Firmware della spada: ${info.fw_version}`));
       S.sd = dir;
       S.sdState = { marker, info };
+      reg.info('Stato della scheda', [
+        marker ? `eva01_preset.json: ${marker.preset ? marker.preset.id + ' v' + marker.preset.version : '?'}, ${marker.status}, ${Object.keys(marker.files || {}).length} file registrati` : 'eva01_preset.json: assente',
+        info ? `eva01_info.json: firmware ${info.fw_version}, build ${info.fw_build}, hash ${String(info.fw_hash).slice(0, 12)}` : 'eva01_info.json: assente (firmware precedente alla 1.0.8?)']);
       out.replaceChildren(...show);
     } catch (e) {
       out.replaceChildren(msg('err', 'Lettura del disco non riuscita: ' + errText(e)));
+      reg.error('Lettura del disco', e);
     }
   };
 
@@ -419,16 +432,31 @@ async function stepOptions() {
     if (!S.manifest || S.manifest.id !== S.choice.preset.id) {
       S.manifest = await getPreset(S.choice.preset.id);
       if (S.manifest.format > MANIFEST_FORMAT) throw new Error('preset creato con una versione più nuova del loader: ricarica la pagina');
+      reg.info(`Manifest del preset "${S.manifest.name}" v${S.manifest.version}: ${S.manifest.files.length} file (percorso, byte, impronta)`, fileLines(S.manifest.files));
+      const notUsed = S.manifest.files.filter(f => !classifyPath(f.path));
+      if (notUsed.length) reg.warn(`Nel preset ci sono ${notUsed.length} file che la pagina non installa (nomi di sistema o riservati): il preset andrebbe rifatto dall'admin`, notUsed.map(f => f.path));
     }
-    const groups = groupFiles(S.manifest.files);
     status.textContent = 'Analisi della scheda della spada…';
-    const scan = await scanTree(S.sd, '', n => { status.textContent = `Analisi della scheda della spada… ${n} file`; });
-    const cfgFile = await readFile(S.sd, 'config.txt');
-    const calibFile = await readFile(S.sd, 'calib.cfg');
+    // File del preset che Chrome non lascia scrivere su questo disco: restano
+    // fuori dal piano e vengono elencati
+    const base = p => p.slice(p.lastIndexOf('/') + 1).toLowerCase();
+    const blocked = await probeBlockedNames(S.sd, [...S.manifest.files.map(f => base(f.path)), 'config.txt', 'calib.cfg']);
+    S.blockedFiles = S.manifest.files.filter(f => blocked.has(base(f.path))).map(f => f.path);
+    reg[blocked.size ? 'warn' : 'ok'](blocked.size ? `Chrome rifiuta ${blocked.size} nomi su questo disco` : 'Chrome accetta tutti i nomi del preset su questo disco', [...blocked]);
+    const groups = groupFiles(S.manifest.files.filter(f => !blocked.has(base(f.path))));
+    const skippedOnSd = [];
+    const scan = await scanTree(S.sd, '', n => { status.textContent = `Analisi della scheda della spada… ${n} file`; },
+      (path, why) => skippedOnSd.push(`${path}  (${why})`));
+    reg.info(`Scheda analizzata: ${scan.size} file (percorso, byte)`, [...scan.values()].map(f => `${f.path}  ${f.size}`));
+    if (skippedOnSd.length) reg.info(`Sulla scheda ${skippedOnSd.length} voci non considerate`, skippedOnSd);
+    const cfgFile = blocked.has('config.txt') ? null : await readFile(S.sd, 'config.txt');
+    const calibFile = blocked.has('calib.cfg') ? null : await readFile(S.sd, 'calib.cfg');
     S.sdState.scan = scan;
     S.sdState.configText = cfgFile ? await cfgFile.text() : null;
     S.sdState.calibSha = calibFile ? await sha256Hex(calibFile) : null;
     S.sdState.configSha = cfgFile ? await sha256Hex(cfgFile) : null;
+    reg.info(`Sulla scheda: config.txt ${cfgFile ? cfgFile.size + ' B' : blocked.has('config.txt') ? 'non leggibile (nome rifiutato da Chrome)' : 'assente'}, ` +
+      `calib.cfg ${calibFile ? calibFile.size + ' B' : blocked.has('calib.cfg') ? 'non leggibile (nome rifiutato da Chrome)' : 'assente'}`);
     const presetCfg = groups.config[0];
     S.presetConfigText = presetCfg ? new TextDecoder().decode(await downloadBlob(presetCfg.sha256, presetCfg.size)) : null;
 
@@ -454,6 +482,7 @@ async function stepOptions() {
     renderSteps();
     renderOptions(groups);
   } catch (e) {
+    reg.error('Preparazione del piano', e);
     status.replaceWith(msg('err', 'Preparazione non riuscita: ' + errText(e)), nav(back('sd'), h('button', { onclick: () => go('options') }, 'Riprova')));
   }
 }
@@ -561,11 +590,20 @@ function renderOptions(groups) {
   view.replaceChildren(panel(
     h('h2', null, 'Cosa aggiornare'),
     h('p.lead', null, `Preset «${man.name}». Per ogni parte scegli cosa fare: le modifiche si vedono subito nel riepilogo in fondo.`),
+    S.blockedFiles && S.blockedFiles.length ? msg('warn', icon('warn'), h('span', null,
+      h('b', null, `Chrome non permette di scrivere ${S.blockedFiles.length === 1 ? 'questo file' : `questi ${S.blockedFiles.length} file`} sulla scheda: `),
+      S.blockedFiles.slice(0, 6).join(', '), S.blockedFiles.length > 6 ? '…' : '', '. ',
+      'Restano come sono; se servono, copiali a mano con Esplora risorse.')) : null,
     h('div.comps', null, rows),
     fwBlock,
     backupRow,
     h('div', { style: 'margin-top:18px' }, summaryBox),
     nav(back('sd'), fwd('Avvia', () => {
+      const by = a => S.plan.items.filter(i => i.action === a).map(i => `${i.path}  ${i.size}`);
+      reg.info(`Avvio: ${Object.entries(o).filter(([k]) => COMPONENT[k]).map(([k, v]) => `${k}=${v}`).join(', ')}, firmware ${S.firmwareWanted ? 'sì' : 'no'}, copia di sicurezza ${o.backup ? 'sì' : 'no'}`);
+      reg.info(`Piano: da scrivere ${S.plan.totals.write}`, by('write'));
+      if (S.plan.totals.check) reg.info(`Piano: da controllare ${S.plan.totals.check}`, by('check'));
+      if (S.plan.totals.del) reg.info(`Piano: da cancellare ${S.plan.totals.del}`, by('delete'));
       if (S.plan.totals.write + S.plan.totals.check + S.plan.totals.del === 0) go(S.firmwareWanted ? 'firmware' : 'done');
       else go('install');
     }))));
@@ -663,6 +701,7 @@ function stepInstall() {
   let stop = false;
 
   const log = (text, kind) => {
+    reg[kind === 'err' ? 'err' : kind === 'warn' ? 'warn' : kind === 'ok' ? 'ok' : 'info']('Installazione: ' + text);
     const d = h('div', { class: kind || '' }, text);
     logBox.append(d);
     logBox.scrollTop = logBox.scrollHeight;
@@ -729,7 +768,8 @@ async function runInstall(ui) {
     ui.line.textContent = 'Copia di sicurezza della configurazione…';
     const files = [];
     for (const name of ['config.txt', 'calib.cfg', MARKER_FILE, INFO_FILE]) {
-      const f = await readFile(sd, name);
+      let f = null;
+      try { f = await readFile(sd, name); } catch (e) { ui.log(`copia di sicurezza: ${errText(e)}`, 'warn'); }
       if (f) files.push({ name, data: f, date: new Date(f.lastModified) });
     }
     if (files.length) {
@@ -884,6 +924,7 @@ async function stepFirmware() {
       const [bin, cfg] = await Promise.all([readFile(dir, 'FIRMWARE.BIN'), readFile(dir, 'config.txt')]);
       if (cfg) { out.replaceChildren(msg('err', 'Questo è il disco con i file della spada. Scegli l\'altro, quello piccolo con FIRMWARE.BIN.')); return; }
       if (!bin) { out.replaceChildren(msg('err', `Il disco "${dir.name}" non contiene FIRMWARE.BIN. Scegli il disco piccolo della spada.`)); return; }
+      reg.info(`Disco del firmware: "${dir.name}", FIRMWARE.BIN ${bin.size} B`);
       fwDir = dir;
       out.replaceChildren(msg('ok', icon('check'), h('b', null, `Disco del firmware riconosciuto: ${dir.name}`)));
       writeBtn.disabled = false;
@@ -901,6 +942,7 @@ async function stepFirmware() {
       const bytes = await downloadBlob(fw.sha256, fw.size);
       const chk = checkFirmware(bytes);
       if (!chk.ok) throw new Error('il firmware scaricato non è valido: ' + chk.problems.join('; '));
+      reg.info(`Firmware ${fw.version} scaricato: ${bytes.length} B, chip ${chk.info.chip}, versione nel file ${chk.info.version || '?'}`);
       out.replaceChildren(h('p', null, 'Scrittura sulla spada… (circa ' + fmtDuration(bytes.length / (130 * 1024)) + ')'));
       const startedAt = Date.now();
       let writeError = null;
@@ -911,7 +953,9 @@ async function stepFirmware() {
       // dare errore anche se l'aggiornamento e' riuscito.
       out.replaceChildren(h('p', null, 'Attesa del riavvio della spada…'));
       const rebooted = await waitForReboot(startedAt, 20000);
+      if (writeError) reg.warn(`Scrittura di FIRMWARE.BIN: ${errText(writeError)}${rebooted ? ' (la spada si è riavviata: normale)' : ''}`);
       if (writeError && !rebooted) throw writeError;
+      reg.ok(`Firmware ${fw.version} scritto${rebooted ? ', spada riavviata' : ''}`);
       S.report.push(`Firmware ${fw.version} installato.`);
       S.fwRebooted = rebooted;
       bottomNav.remove();
@@ -922,6 +966,7 @@ async function stepFirmware() {
           : ' Se la lama ha smesso di pulsare e la spada si è riavviata, l\'aggiornamento è riuscito. Se la spada è ancora in modalità USB, scollegala, riavviala e riprova.'),
         nav(h('span'), fwd('Avanti', () => go('done'))));
     } catch (e) {
+      reg.error('Aggiornamento del firmware', e);
       out.replaceChildren(msg('err', 'Aggiornamento non riuscito: ' + errText(e)),
         h('p.small.muted', null, 'Il firmware precedente resta installato: la spada continua a funzionare. Scollegala, rimettila in modalità USB e riprova.'));
       writeBtn.disabled = false;

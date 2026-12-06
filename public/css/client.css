@@ -210,11 +210,11 @@ body.client {
 /* hold (8 s): dito giu' 0,6 s, tenuto 3 s, suono, lama blu */
 .a-finger { animation: finger 8s infinite; }
 @keyframes finger {
-  0% { transform: translateY(-34px); opacity: 0; }
-  4% { transform: translateY(-34px); opacity: 1; }
-  8%, 45% { transform: translateY(0); opacity: 1; }
-  52% { transform: translateY(-40px); opacity: 1; }
-  58%, 100% { transform: translateY(-40px); opacity: 0; }
+  0% { transform: translateX(-34px); opacity: 0; }
+  4% { transform: translateX(-34px); opacity: 1; }
+  8%, 45% { transform: translateX(0); opacity: 1; }
+  52% { transform: translateX(-40px); opacity: 1; }
+  58%, 100% { transform: translateX(-40px); opacity: 0; }
 }
 .a-ring { stroke-dasharray: 100; stroke-dashoffset: 100; animation: ring 8s infinite; }
 @keyframes ring { 0%, 8% { stroke-dashoffset: 100; opacity: 1; } 45% { stroke-dashoffset: 0; opacity: 1; } 56%, 100% { stroke-dashoffset: 0; opacity: 0; } }
@@ -234,7 +234,7 @@ body.client {
 .a-usb-blade { animation: usbpulse 3s ease-in-out infinite; }
 @keyframes usbpulse { 0%, 100% { opacity: .3; } 50% { opacity: .9; } }
 .a-plug { animation: plug 6s infinite; }
-@keyframes plug { 0% { transform: translateX(-26px); } 8% { transform: translateX(-26px); } 20%, 100% { transform: translateX(0); } }
+@keyframes plug { 0% { transform: translateY(26px); } 8% { transform: translateY(26px); } 20%, 100% { transform: translateY(0); } }
 .a-spark { opacity: 0; animation: spark 6s infinite; }
 @keyframes spark { 0%, 19% { opacity: 0; } 22% { opacity: 1; } 32%, 100% { opacity: 0; } }
 .a-flow { stroke-dasharray: 3 10; animation: flow 6s linear infinite; }

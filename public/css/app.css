@@ -125,3 +125,34 @@ dialog::backdrop { background: rgba(0, 0, 0, .6); }
 .status-dot.ok { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
 .status-dot.wait { background: var(--warn); animation: pulse 1.2s infinite; }
 @keyframes pulse { 50% { opacity: .35; } }
+
+/* --- registro di diagnostica (js/lib/logbox.js) --------------------------- */
+.logbtn {
+  position: fixed; right: 16px; bottom: 16px; z-index: 50; display: inline-flex; gap: 6px; align-items: center;
+  font: 600 13px/1 system-ui, sans-serif; padding: 9px 12px; border-radius: 99px;
+  background: rgba(20, 25, 33, .92) !important; color: #cfd8e3 !important; border: 1px solid rgba(255, 255, 255, .14) !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .45) !important; backdrop-filter: blur(8px);
+}
+.logbtn .n { font-size: 11px; padding: 2px 7px; border-radius: 99px; background: rgba(255, 255, 255, .1); }
+.logbtn .n.err { background: rgba(255, 107, 107, .25); color: #ffb3b3; }
+.logbox {
+  position: fixed; right: 16px; bottom: 62px; z-index: 50; width: min(760px, calc(100vw - 32px)); height: min(52vh, 520px);
+  display: none; flex-direction: column; border-radius: 14px; overflow: hidden;
+  background: rgba(10, 13, 18, .97); border: 1px solid rgba(255, 255, 255, .14); box-shadow: 0 20px 60px rgba(0, 0, 0, .6);
+}
+.logbox.open { display: flex; }
+.logbox header { display: flex; gap: 8px; align-items: center; padding: 8px 10px; border-bottom: 1px solid rgba(255, 255, 255, .1); flex-wrap: wrap; }
+.logbox header .spacer { flex: 1; }
+.logbox header button {
+  font: 600 12px system-ui, sans-serif; padding: 5px 10px; border-radius: 7px; transform: none !important;
+  background: rgba(255, 255, 255, .07) !important; color: #dfe6ee !important; border: 1px solid rgba(255, 255, 255, .12) !important; box-shadow: none !important;
+}
+.logbox header label { display: inline-flex; gap: 5px; align-items: center; color: #94a1b2; }
+.loglist { flex: 1; overflow: auto; padding: 6px 4px; font: 12px/1.5 ui-monospace, Consolas, monospace; }
+.logrow { padding: 2px 8px; border-radius: 5px; color: #c9d3df; white-space: pre-wrap; word-break: break-word; }
+.logrow summary { cursor: pointer; }
+.logrow pre { margin: 4px 0 6px 14px; padding: 6px 8px; background: rgba(255, 255, 255, .04); border-radius: 6px; font: inherit; color: #a9b6c6; max-height: 260px; overflow: auto; }
+.logrow.ok { color: #7fe0a3; }
+.logrow.warn { color: #ffd27a; background: rgba(255, 192, 77, .06); }
+.logrow.err { color: #ff9c9c; background: rgba(255, 107, 107, .08); }
+.logbox.only-issues .logrow.info, .logbox.only-issues .logrow.ok { display: none; }

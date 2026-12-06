@@ -6,8 +6,8 @@
    unita' SVG del viewBox: se si sposta un elemento qui, va aggiornato anche
    il relativo @keyframes.
 
-   Quello che si vede segue il firmware: modalita' USB = pulsante tenuto
-   premuto 3 s (button holdDelay 3000 in EVA01_CORE.ino), suono USB, poi la
+   Quello che si vede segue il firmware e la spada: il pulsante e' sul fondo
+   dell'impugnatura; modalita' USB = pulsante tenuto premuto 3 s (button holdDelay 3000 in EVA01_CORE.ino), suono USB, poi la
    lama pulsa piano di blu e compaiono due dischi (SD + FIRMWARE.BIN).
    ========================================================================== */
 
@@ -29,7 +29,7 @@ const svg = (vb, body, label) =>
   `<svg class="art" viewBox="${vb}" role="img" aria-label="${label}" xmlns="http://www.w3.org/2000/svg">${DEFS}${body}</svg>`;
 
 // Elsa orizzontale: pomolo in x=0, emettitore in x=212, asse in y=0,
-// pulsante in (150,-14)
+// pulsante sul fondo dell'impugnatura, centrato in (-3,0)
 function hilt() {
   let rings = '';
   for (let i = 0; i < 7; i++) rings += `<rect x="${32 + i * 13}" y="-14" width="6" height="28" rx="1" fill="#141820" opacity=".75"/>`;
@@ -39,15 +39,14 @@ function hilt() {
     ${rings}
     <rect x="186" y="-20" width="24" height="40" rx="4" fill="url(#g-metal)"/>
     <rect x="207" y="-12" width="6" height="24" rx="2" fill="#141820"/>
-    <rect x="140" y="-17" width="20" height="5" rx="2" fill="#2a313b"/>
-    <circle cx="150" cy="-14" r="6.5" fill="#d23b3b" stroke="#141820" stroke-width="2"/>
+    <rect x="-7" y="-10" width="9" height="20" rx="3.5" fill="#d23b3b" stroke="#141820" stroke-width="1.5"/>
   </g>`;
 }
 
-const bladeOff = `<rect x="214" y="-8" width="172" height="16" rx="8" fill="none" stroke="#3a4554" stroke-width="2" stroke-dasharray="6 6"/>`;
-const bladeOn = cls => `
-  <rect class="${cls}" x="214" y="-11" width="172" height="22" rx="11" fill="#4da3ff" filter="url(#f-glow)"/>
-  <rect class="${cls}" x="214" y="-6" width="172" height="12" rx="6" fill="url(#g-blade)"/>`;
+const bladeOff = (len = 172) => `<rect x="214" y="-8" width="${len}" height="16" rx="8" fill="none" stroke="#3a4554" stroke-width="2" stroke-dasharray="6 6"/>`;
+const bladeOn = (cls, len = 172) => `
+  <rect class="${cls}" x="214" y="-11" width="${len}" height="22" rx="11" fill="#4da3ff" filter="url(#f-glow)"/>
+  <rect class="${cls}" x="214" y="-6" width="${len}" height="12" rx="6" fill="url(#g-blade)"/>`;
 
 const POINTER = `<path d="M0 0 L0 17 L4.6 12.6 L7.8 19.6 L10.6 18.4 L7.4 11.6 L13.6 11.6 Z" fill="#fff" stroke="#0b0e13" stroke-width="1.4" stroke-linejoin="round"/>`;
 const ripple = (cls, x, y) => `<circle class="${cls}" cx="${x}" cy="${y}" r="11" fill="none" stroke="#9fd2ff" stroke-width="2.5"/>`;
@@ -63,9 +62,9 @@ const driveIc = (x, y, s = 1) => `<g transform="translate(${x} ${y}) scale(${s})
 // --------------------------------------------------------------------------
 function power() {
   return svg('0 0 420 240', `
-    <g transform="translate(18 150)">
-      ${bladeOff}
-      <text x="300" y="-22" text-anchor="middle" class="t-dim">lama spenta</text>
+    <g transform="translate(26 150)">
+      ${bladeOff(176)}
+      <text x="302" y="-22" text-anchor="middle" class="t-dim">lama spenta</text>
       ${hilt()}
     </g>
     <g transform="translate(168 70)">
@@ -81,23 +80,24 @@ function power() {
 // --------------------------------------------------------------------------
 function hold() {
   return svg('0 0 420 240', `
-    <g transform="translate(18 160)">
-      ${bladeOff}
-      ${bladeOn('a-hold-blade')}
+    <g transform="translate(82 160)">
+      ${bladeOff(122)}
+      ${bladeOn('a-hold-blade', 122)}
       ${hilt()}
-      <circle class="a-ring" cx="150" cy="-14" r="17" fill="none" stroke="#5aa9ff" stroke-width="4" stroke-linecap="round"
-              pathLength="100" transform="rotate(-90 150 -14)"/>
+      <circle class="a-ring" cx="-3" cy="0" r="19" fill="none" stroke="#5aa9ff" stroke-width="4" stroke-linecap="round"
+              pathLength="100" transform="rotate(-90 -3 0)"/>
       <g fill="none" stroke="#9fd2ff" stroke-width="3" stroke-linecap="round">
-        <path class="a-wave w1" d="M-2 -30 Q9 -40 20 -30"/>
-        <path class="a-wave w2" d="M-10 -40 Q9 -56 28 -40"/>
-        <path class="a-wave w3" d="M-18 -50 Q9 -72 36 -50"/>
+        <path class="a-wave w1" d="M60 -30 Q80 -42 100 -30"/>
+        <path class="a-wave w2" d="M50 -42 Q80 -60 110 -42"/>
+        <path class="a-wave w3" d="M40 -54 Q80 -78 120 -54"/>
       </g>
-      <text class="a-usb-lbl t-acc" x="40" y="-62">suono USB</text>
-      <text class="a-blue-lbl t-acc" x="300" y="34" text-anchor="middle">la lama pulsa piano di blu</text>
+      <text class="a-usb-lbl t-acc" x="130" y="-58">suono USB</text>
+      <text class="a-blue-lbl t-acc" x="226" y="34" text-anchor="middle">la lama pulsa piano di blu</text>
       <g class="a-finger">
-        <path d="M137 -110 V-34 Q137 -21 150 -21 Q163 -21 163 -34 V-110 Z" fill="#e0ab86"/>
-        <path d="M141.5 -37 Q150 -30 158.5 -37 V-48 Q150 -52 141.5 -48 Z" fill="#f4d5bf"/>
+        <path d="M-120 -13 H-22 Q-9 -13 -9 0 Q-9 13 -22 13 H-120 Z" fill="#e0ab86"/>
+        <path d="M-38 -9.5 H-24 Q-15 0 -24 9.5 H-38 Q-42 0 -38 -9.5 Z" fill="#f4d5bf"/>
       </g>
+      <text x="-3" y="34" text-anchor="middle" class="t-dim">pulsante sul fondo</text>
     </g>
     <g transform="translate(300 52)">
       <rect x="-58" y="-18" width="116" height="34" rx="17" fill="#121a26" stroke="#2c3a4f"/>
@@ -110,19 +110,19 @@ function hold() {
 // --------------------------------------------------------------------------
 function cable() {
   return svg('0 0 420 240', `
-    <g transform="translate(70 66) scale(.8)">
+    <g transform="translate(40 66) scale(.8)">
       ${bladeOn('a-usb-blade')}
       ${hilt()}
     </g>
-    <path d="M18 66 C0 66 0 204 66 204 L236 204" fill="none" stroke="#2b3440" stroke-width="6" stroke-linecap="round"/>
-    <path class="a-flow" d="M18 66 C0 66 0 204 66 204 L236 204" fill="none" stroke="#7cc4ff" stroke-width="2.4" stroke-linecap="round"/>
+    <path d="M72 128 C72 186 108 204 160 204 L236 204" fill="none" stroke="#2b3440" stroke-width="6" stroke-linecap="round"/>
+    <path class="a-flow" d="M72 128 C72 186 108 204 160 204 L236 204" fill="none" stroke="#7cc4ff" stroke-width="2.4" stroke-linecap="round"/>
     <g class="a-plug">
-      <line x1="16" y1="66" x2="46" y2="66" stroke="#2b3440" stroke-width="6" stroke-linecap="round"/>
-      <rect x="44" y="59" width="20" height="14" rx="3" fill="#cfd6df"/>
-      <rect x="63" y="62" width="7" height="8" rx="1.5" fill="#8b95a3"/>
+      <line x1="72" y1="104" x2="72" y2="132" stroke="#2b3440" stroke-width="6" stroke-linecap="round"/>
+      <rect x="65" y="84" width="14" height="22" rx="3" fill="#cfd6df"/>
+      <rect x="68" y="77" width="8" height="8" rx="1.5" fill="#8b95a3"/>
     </g>
-    <circle class="a-spark" cx="70" cy="66" r="9" fill="#9fd2ff" filter="url(#f-glow)"/>
-    <text x="42" y="98" class="t-dim">USB-C</text>
+    <circle class="a-spark" cx="72" cy="78" r="9" fill="#9fd2ff" filter="url(#f-glow)"/>
+    <text x="86" y="120" class="t-dim">USB-C</text>
     <g>
       <rect x="246" y="92" width="160" height="104" rx="8" fill="#1a2029" stroke="#3a4554"/>
       <rect x="254" y="100" width="144" height="86" rx="3" fill="url(#g-screen)"/>

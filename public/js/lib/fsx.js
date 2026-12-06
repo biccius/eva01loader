@@ -50,13 +50,40 @@ function split(path) {
   return i < 0 ? ['', path] : [path.slice(0, i), path.slice(i + 1)];
 }
 
+// Chrome rifiuta alcuni nomi sui dischi veri ("Name is not allowed"): nomi
+// riservati di Windows, alcune estensioni, e nelle versioni recenti anche in
+// base al tipo di file. Il controllo e' sul nome, prima di cercare il file.
+export const isBlockedName = e => e && e.name === 'TypeError' && /not allowed/i.test(e.message);
+
+// Aggiunge il percorso al messaggio: senza, "Name is not allowed" non dice quale file
+function withPath(e, path) {
+  if (e && e.message && !e.message.includes(path)) {
+    try { e.message = `${path}: ${e.message}`; } catch { /* messaggio di sola lettura */ }
+  }
+  return e;
+}
+
+// Quali di questi nomi (senza cartella) Chrome non lascia aprire su questo
+// disco. Si prova getFileHandle senza crearlo: un nome rifiutato da' TypeError,
+// un nome accettato NotFoundError o il file. Restituisce i nomi in minuscolo.
+export async function probeBlockedNames(root, names) {
+  const blocked = new Set();
+  const unique = [...new Set(names.map(n => n.toLowerCase()))];
+  for (let i = 0; i < unique.length; i += 32) {
+    await Promise.all(unique.slice(i, i + 32).map(async n => {
+      try { await root.getFileHandle(n); } catch (e) { if (isBlockedName(e)) blocked.add(n); }
+    }));
+  }
+  return blocked;
+}
+
 export async function readFile(root, path) {
   const [dir, name] = split(path);
   try {
     return await (await (await getDir(root, dir)).getFileHandle(name)).getFile();
   } catch (e) {
     if (e.name === 'NotFoundError' || e.name === 'TypeMismatchError') return null;
-    throw e;
+    throw withPath(e, path);
   }
 }
 
@@ -71,7 +98,8 @@ export async function readJson(root, path) {
 // di close() il file originale resta intatto.
 export async function writeFile(root, path, data) {
   const [dir, name] = split(path);
-  const fh = await (await getDir(root, dir, true)).getFileHandle(name, { create: true });
+  let fh;
+  try { fh = await (await getDir(root, dir, true)).getFileHandle(name, { create: true }); } catch (e) { throw withPath(e, path); }
   const ws = await fh.createWritable({ keepExistingData: false });
   try {
     await ws.write(data);
@@ -96,7 +124,7 @@ export async function removeFile(root, path) {
 // Mappa minuscolo -> { path, size } di tutti i file sotto "prefix" ('' = tutto
 // il disco). Le cartelle ignorate (System Volume Information, ...) non si
 // aprono nemmeno: Windows a volte ne nega la lettura.
-export async function scanTree(root, prefix = '', onProgress) {
+export async function scanTree(root, prefix = '', onProgress, onSkip) {
   const out = new Map();
   let start;
   try { start = await getDir(root, prefix); } catch (e) { if (e.name === 'NotFoundError') return out; throw e; }
@@ -104,11 +132,19 @@ export async function scanTree(root, prefix = '', onProgress) {
     for await (const [name, handle] of dir.entries()) {
       const path = base + name;
       if (handle.kind === 'directory') {
-        if (isIgnored(path + '/')) continue;
+        if (isIgnored(path + '/')) { if (onSkip) onSkip(path + '/', 'cartella ignorata'); continue; }
         await walk(handle, path + '/');
       } else {
-        if (isIgnored(path)) continue;
-        const f = await handle.getFile();
+        if (isIgnored(path)) { if (onSkip) onSkip(path, 'file ignorato'); continue; }
+        let f;
+        try { f = await handle.getFile(); } catch (e) {
+          // Un file che Chrome non apre (nome riservato, ecc.) non e' nostro: si salta
+          if (e.name === 'TypeError' || e.name === 'NotAllowedError' || e.name === 'SecurityError') {
+            if (onSkip) onSkip(path, `Chrome non lo apre (${e.name}: ${e.message})`);
+            continue;
+          }
+          throw e;
+        }
         out.set(path.toLowerCase(), { path, size: f.size });
         if (onProgress && out.size % 25 === 0) onProgress(out.size);
       }

@@ -14,6 +14,9 @@ import { readZip, ZipWriter } from './lib/zip.js';
 import { pickDisk, collectFiles } from './lib/fsx.js';
 import { checkFirmware, versionFromName } from './lib/esp.js';
 import { isDev, devSeed } from './lib/dev.js';
+import { log as reg, fileLines, startLog } from './lib/logbox.js';
+
+startLog('EVA01 Loader - admin');
 
 const app = $('#app');
 let index = null;
@@ -266,9 +269,11 @@ async function importFolder() {
   const dlg = busyDialog('Lettura della cartella…');
   try {
     const found = await collectFiles(dir, n => dlg.set(`Lettura della cartella… ${n} file`));
+    reg.info(`Importazione dalla cartella "${dir.name}": ${found.length} file letti (i file di sistema non vengono nemmeno letti)`, found.map(f => `${f.path}  ${f.file.size}`));
     await reviewImport(stripCommonRoot(found.map(f => ({ path: f.path, size: f.file.size, getData: async () => f.file }))), dlg);
   } catch (e) {
     dlg.close();
+    reg.error('Importazione dalla cartella', e);
     alert('Importazione non riuscita: ' + errText(e));
   }
 }
@@ -280,9 +285,11 @@ function importZipPrompt() {
     const dlg = busyDialog('Lettura dello zip…');
     try {
       const entries = await readZip(file);
+      reg.info(`Importazione dallo zip "${file.name}": ${entries.length} voci`, entries.map(e => `${e.name}  ${e.size}`));
       await reviewImport(stripCommonRoot(entries.map(e => ({ path: e.name, size: e.size, getData: () => e.getData() }))), dlg);
     } catch (e) {
       dlg.close();
+      reg.error('Lettura dello zip', e);
       alert('Zip non leggibile: ' + errText(e));
     }
   } });
@@ -308,6 +315,8 @@ async function reviewImport(items, dlg) {
     done += it.size;
   }
   dlg.close();
+  reg.info(`Importazione: ${files.length} file utilizzabili (percorso, byte, impronta)`, fileLines(files));
+  if (skipped.length) reg.warn(`Importazione: ${skipped.length} file scartati (nomi di sistema o riservati, non vanno sulla spada)`, skipped);
   if (!files.length) { alert('Nessun file utilizzabile trovato.'); return; }
 
   const byComp = Object.fromEntries(COMPONENTS.map(c => [c.id, files.filter(f => classifyPath(f.path) === c.id)]));
@@ -326,6 +335,8 @@ async function reviewImport(items, dlg) {
     h('div.row.end', { style: 'margin-top:14px' },
       h('button.secondary', { onclick: () => d.close() }, 'Annulla'),
       h('button', { onclick: () => {
+        reg.info('Importazione confermata: ' + COMPONENTS.filter(c => checks[c.id]).map(c =>
+          `${c.label} ${checks[c.id].checked ? `presi (${byComp[c.id].length} file)` : 'lasciati com’erano'}`).join(', '));
         for (const c of COMPONENTS) {
           if (!checks[c.id] || !checks[c.id].checked) continue;
           for (const f of editorFiles()) if (classifyPath(f.path) === c.id) editor.files.delete(f.path.toLowerCase());
@@ -362,8 +373,16 @@ async function saveEditor(status, publish) {
   if (!/^[a-z0-9][a-z0-9_-]{0,39}$/.test(ed.id)) return alert('Identificativo non valido: lettere minuscole, numeri, - e _ (max 40).');
   if (ed.isNew && index.presets[ed.id]) return alert('Esiste già un preset con questo identificativo.');
   if (!ed.name.trim()) return alert('Manca il nome.');
+  // File che non possono stare in un preset (es. desktop.ini entrati con
+  // versioni precedenti): si tolgono qui, il server li rifiuterebbe
+  const dropped = editorFiles().filter(f => !classifyPath(f.path));
+  if (dropped.length) {
+    for (const f of dropped) editor.files.delete(f.path.toLowerCase());
+    reg.warn(`Tolti dal preset ${dropped.length} file di sistema o con nomi riservati`, dropped.map(f => f.path));
+  }
   const files = editorFiles();
   if (!files.length) return alert('Il preset è vuoto.');
+  reg.info(`Salvataggio di "${ed.id}": ${files.length} file`, fileLines(files));
 
   try {
     // 1. quali file mancano sul server
@@ -377,6 +396,7 @@ async function saveEditor(status, publish) {
       r.missing.forEach(s => missing.add(s));
     }
     const toUpload = all.filter(f => missing.has(f.sha256));
+    reg.info(`Sul server mancano ${toUpload.length} file su ${all.length} contenuti diversi`, toUpload.map(f => `${f.path}  ${f.size}`));
     const noData = toUpload.filter(f => !f.local);
     if (noData.length) throw new Error(`il server non ha più ${noData.length} file (es. ${noData[0].path}): reimportali`);
 
@@ -405,9 +425,11 @@ async function saveEditor(status, publish) {
     });
     await refreshIndex();
     const msg = `Salvata la versione ${res.version}${res.published ? ' (pubblicata)' : ''}. Caricati ${toUpload.length} file nuovi, ${fmtBytes(totalBytes)}.`;
+    reg.ok(msg);
     await openEditor(ed.id, res.version);
     flash(msg, 'ok');
   } catch (e) {
+    reg.error('Salvataggio', e);
     status.set('Errore: ' + errText(e));
     flash('Salvataggio non riuscito: ' + errText(e), 'err');
   }

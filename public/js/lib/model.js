@@ -24,11 +24,18 @@ export const COMPONENT = Object.fromEntries(COMPONENTS.map(c => [c.id, c]));
 
 // Mai in un preset e mai toccati sulla SD, nemmeno da "Sostituisci tutto".
 // Confronto in minuscolo: FAT non distingue maiuscole e minuscole.
+// Solo nella radice della scheda
 const IGNORED_FILES = new Set([
   'config.txt.bak', 'config.txt.new', 'error_log.txt',
   'eva01_preset.json', 'eva01_info.json',
-  'desktop.ini', 'thumbs.db', '.ds_store',
 ]);
+// In qualsiasi cartella: file di sistema, e nomi che Chrome rifiuta di aprire
+// ("Name is not allowed"): desktop.ini/thumbs.db, nomi di dispositivo di
+// Windows (con, nul, com1...), estensioni .lnk/.local, nomi che finiscono
+// con punto o spazio.
+const IGNORED_NAMES = new Set(['desktop.ini', 'thumbs.db', '.ds_store']);
+const RESERVED_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9]|clock\$)(\.|$)/;
+const BLOCKED_RE = /\.(lnk|local|scf|url)$|[. ]$/;
 const IGNORED_DIRS = ['system volume information/', '$recycle.bin/', '.trashes/',
                       '.spotlight-v100/', '.fseventsd/', 'eva01_test/'];
 
@@ -39,6 +46,7 @@ export function isIgnored(path) {
   const lc = path.toLowerCase();
   const name = lc.slice(lc.lastIndexOf('/') + 1);
   if (IGNORED_FILES.has(lc) || name.startsWith('._') || name.endsWith('.crswap')) return true;
+  if (IGNORED_NAMES.has(name) || RESERVED_RE.test(name) || BLOCKED_RE.test(name)) return true;
   return IGNORED_DIRS.some(d => lc.startsWith(d));
 }
 

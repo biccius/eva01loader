@@ -312,7 +312,10 @@ async function listBlobs(env) {
 // --------------------------------------------------------------------------
 // Stessa regola di public/js/lib/model.js (classifyPath / isIgnored)
 const IGNORED_FILES = new Set(['config.txt.bak', 'config.txt.new', 'error_log.txt', 'eva01_preset.json',
-                               'eva01_info.json', 'desktop.ini', 'thumbs.db', '.ds_store']);
+                               'eva01_info.json']);
+const IGNORED_NAMES = new Set(['desktop.ini', 'thumbs.db', '.ds_store']);
+const RESERVED_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9]|clock\$)(\.|$)/;
+const BLOCKED_RE = /\.(lnk|local|scf|url)$|[. ]$/;
 const IGNORED_DIRS = ['system volume information/', '$recycle.bin/', '.trashes/', '.spotlight-v100/',
                       '.fseventsd/', 'eva01_test/'];
 
@@ -320,6 +323,7 @@ function classifyPath(path) {
   const lc = path.toLowerCase();
   const name = lc.slice(lc.lastIndexOf('/') + 1);
   if (IGNORED_FILES.has(lc) || name.startsWith('._') || name.endsWith('.crswap')) return null;
+  if (IGNORED_NAMES.has(name) || RESERVED_RE.test(name) || BLOCKED_RE.test(name)) return null;
   if (IGNORED_DIRS.some(d => lc.startsWith(d))) return null;
   if (lc.startsWith('sounds/')) return 'sounds';
   if (lc.startsWith('html/')) return 'html';
