@@ -16,7 +16,7 @@ import { $, h, fmtBytes, fmtDuration, fmtDate, sha256Hex, cmpVersion, errText, s
 import { COMPONENTS, COMPONENT, classifyPath, groupFiles, mergeConfig, DEFAULT_CONFIG_KEEP, MARKER_FILE, INFO_FILE, MANIFEST_FORMAT, LEGACY_CALIB } from './lib/model.js';
 import { listPresets, getPreset, listFirmware, downloadBlob } from './lib/api.js';
 import { pickDisk, ensurePermission, readFile, readJson, writeFile, removeFile, scanTree, removeEmptyDirs, probeBlockedNames } from './lib/fsx.js';
-import { makeZipBlob } from './lib/zip.js';
+import { makeZipBlob, ZipWriter } from './lib/zip.js';
 import { checkFirmware } from './lib/esp.js';
 import { isDev, devSeed } from './lib/dev.js';
 import { artFrame, icon, LOGO } from './lib/art.js';
@@ -42,6 +42,7 @@ const S = {
   step: 'browser',
   presets: null,
   latestFirmware: null,
+  firmwareList: null,
   choice: null,          // { kind: 'preset', preset } | { kind: 'firmware' }
   manifest: null,
   sd: null,              // handle del disco SD
@@ -130,21 +131,28 @@ function stepBrowser() {
     msg('err', 'Questa pagina scrive i file direttamente sulla scheda della spada, e solo ',
       h('b', null, 'Google Chrome'), ' o ', h('b', null, 'Microsoft Edge'), ' su computer (Windows, Mac o Linux) lo permettono.'),
     h('p.muted', null, 'Firefox, Safari, i telefoni e i tablet non hanno questa funzione. Apri questo stesso indirizzo con Chrome o Edge.')));
+  stepPreset(true);
 }
 
 // --------------------------------------------------------------------------
-// 2. Preset
+// 2. Pacchetti: tabella dei preset con la cronologia delle versioni e
+//    tabella dei firmware. Ogni riga si puo' installare o scaricare.
+//    Con downloadOnly (browser senza accesso ai dischi) si puo' solo scaricare.
 // --------------------------------------------------------------------------
-async function stepPreset() {
-  const list = h('div.cards', null, h('p.muted', null, 'Caricamento dei preset…'));
+const OLD_VISIBLE = 3;   // versioni precedenti mostrate prima di "Mostra tutte"
+
+async function stepPreset(downloadOnly = false) {
+  const body = h('div.stack', null, h('p.muted', null, 'Caricamento dei pacchetti…'));
   const fwChoice = h('div');
   const next = fwd('Avanti', () => go('usb'), { disabled: !S.choice });
   view.append(panel(
-    h('h2', null, 'Cosa vuoi installare?'),
-    h('p.lead', null, 'Scegli un preset per la tua spada. Dopo potrai decidere parte per parte cosa installare: suoni, pagine web, configurazione e calibrazione.'),
-    list,
-    fwChoice,
-    h('div.row.end', { style: 'margin-top:22px' }, next)));
+    h('h2', null, downloadOnly ? 'Pacchetti scaricabili' : 'Cosa vuoi installare?'),
+    h('p.lead', null, downloadOnly
+      ? 'Puoi scaricare ogni versione come archivio .zip o .bin da copiare a mano sulla spada.'
+      : 'Scegli una riga da installare, oppure scarica il pacchetto sul computer. Dopo potrai decidere parte per parte cosa installare: suoni, pagine web, configurazione e calibrazione.'),
+    body,
+    downloadOnly ? null : fwChoice,
+    downloadOnly ? null : h('div.row.end', { style: 'margin-top:22px' }, next)));
 
   // Con un preset scelto: firmware si' o no (si installa dopo i file)
   const renderFwChoice = () => {
@@ -164,65 +172,155 @@ async function stepPreset() {
 
   try {
     if (!S.presets) {
-      const r = await listPresets();
+      const [r, f] = await Promise.all([listPresets(), listFirmware()]);
       S.presets = r.presets;
       S.latestFirmware = r.latestFirmware;
-      reg.info(`Preset pubblicati: ${S.presets.length}; ultimo firmware: ${S.latestFirmware ? S.latestFirmware.version : 'nessuno'}`,
-        S.presets.map(p => `${p.id} v${p.version} "${p.name}" ` + Object.entries(p.summary).filter(([, x]) => x.count).map(([k, x]) => `${k}:${x.count}`).join(' ')));
+      S.firmwareList = f.firmware;
+      reg.info(`Preset pubblicati: ${S.presets.length}; firmware in libreria: ${S.firmwareList.length}`,
+        S.presets.map(p => `${p.id} v${p.version} "${p.name}", versioni: ${(p.history || []).map(x => x.version).join(', ')}`));
     }
   } catch (e) {
-    list.replaceChildren(msg('err', 'Il server non risponde: ' + errText(e) + '. Controlla la connessione e ricarica la pagina.'));
-    reg.error('Elenco dei preset', e);
+    body.replaceChildren(msg('err', 'Il server non risponde: ' + errText(e) + '. Controlla la connessione e ricarica la pagina.'));
+    reg.error('Elenco dei pacchetti', e);
     return;
   }
 
-  const select = (choice, card) => {
-    const changed = !S.choice || S.choice.kind !== choice.kind || (choice.preset && S.choice.preset.id !== choice.preset.id);
+  const rows = [];   // { tr, match(choice) }
+  const markSelected = () => { for (const r of rows) r.tr.classList.toggle('selected', !!S.choice && r.match(S.choice)); };
+  const select = choice => {
+    const same = S.choice && S.choice.kind === choice.kind && (choice.kind === 'preset'
+      ? S.choice.preset.id === choice.preset.id && S.choice.preset.version === choice.preset.version
+      : S.choice.firmware.version === choice.firmware.version);
     S.choice = choice;
     S.manifest = null;
-    if (changed) {
-      const fw = choice.kind === 'preset' ? presetFirmware(choice.preset) : null;
+    if (!same) {
+      const fw = choice.kind === 'preset' ? presetFirmware(choice.preset) : choice.firmware;
       S.firmwareWanted = choice.kind === 'firmware' || !!(choice.preset && choice.preset.firmware);
       S.firmwareVersion = fw ? fw.version : null;
       S.fwUserSet = false;
+      reg.info(choice.kind === 'firmware' ? `Scelto: solo firmware ${choice.firmware.version}`
+        : `Scelto il preset "${choice.preset.name}" (${choice.preset.id}) v${choice.preset.version}` +
+          (presetFirmware(choice.preset) ? `, firmware proposto ${presetFirmware(choice.preset).version}` : ', nessun firmware'));
     }
-    for (const c of list.children) c.classList.toggle('selected', c === card);
+    markSelected();
     next.disabled = false;
-    if (changed) reg.info(choice.kind === 'firmware' ? 'Scelto: solo firmware'
-      : `Scelto il preset "${choice.preset.name}" (${choice.preset.id}) v${choice.preset.version}` +
-        (presetFirmware(choice.preset) ? `, firmware proposto ${presetFirmware(choice.preset).version}` : ', nessun firmware'));
     renderFwChoice();
     renderSteps();
   };
-  const tick = () => h('span.tick', null, icon('check'));
-  const cards = S.presets.map(p => {
-    const total = Object.values(p.summary).reduce((s, x) => s + x.size, 0);
-    const chips = COMPONENTS.filter(c => p.summary[c.id] && p.summary[c.id].count).map(c =>
-      h('span.chip', null, icon(c.id), c.kind === 'folder' ? `${c.label} · ${p.summary[c.id].count}` : c.label));
-    if (p.firmware) chips.push(h('span.chip.fw', null, icon('firmware'), `Firmware ${p.firmware.version}`));
-    const card = h('button.card', { onclick: () => select({ kind: 'preset', preset: p }, card) },
-      tick(),
-      h('div.kind', null, icon('sounds'), 'Preset'),
-      h('h3', null, p.name),
-      p.description ? h('p.small', { style: 'color:#c2ccd8' }, p.description) : null,
-      h('div.chips', null, chips),
-      h('div.meta', null, h('span', null, `Versione ${p.version} · ${fmtDate(p.created)}`), h('span', null, fmtBytes(total))));
-    if (S.choice && S.choice.kind === 'preset' && S.choice.preset.id === p.id) card.classList.add('selected');
-    return card;
-  });
-  if (S.latestFirmware) {
-    const card = h('button.card', { onclick: () => select({ kind: 'firmware' }, card) },
-      tick(),
-      h('div.kind', null, icon('firmware'), 'Solo firmware'),
-      h('h3', null, 'Aggiorna il programma della spada'),
-      h('p.small', { style: 'color:#c2ccd8' }, 'Suoni, pagine web e impostazioni restano come sono.'),
-      h('div.chips', null, h('span.chip.fw', null, icon('firmware'), `Ultima versione ${S.latestFirmware.version}`)),
-      h('div.meta', null, h('span', null, 'Si usa solo il disco piccolo'), h('span', null, fmtBytes(S.latestFirmware.size))));
-    if (S.choice && S.choice.kind === 'firmware') card.classList.add('selected');
-    cards.push(card);
+
+  const radio = () => downloadOnly ? null : h('td.pick', null, h('span.tick', null, icon('check')));
+  const dlButton = (label, run) => {
+    const btn = h('button.secondary.dl', { type: 'button', title: label, onclick: async e => {
+      e.stopPropagation();
+      if (btn.disabled) return;
+      btn.disabled = true;
+      const text = btn.lastChild;
+      try { await run(p => { text.textContent = p; }); text.textContent = 'Scaricato'; }
+      catch (err) { text.textContent = 'Riprova'; reg.error(label, err); alert(`${label}: ${errText(err)}`); }
+      finally { btn.disabled = false; }
+    } }, icon('download'), h('span', null, label.startsWith('Scarica .bin') ? '.bin' : '.zip'));
+    return btn;
+  };
+  const contentChips = summary => h('div.chips.tight', null,
+    COMPONENTS.filter(c => summary[c.id] && summary[c.id].count).map(c =>
+      h('span.chip', { title: `${c.label}: ${summary[c.id].count} file, ${fmtBytes(summary[c.id].size)}` }, icon(c.id),
+        c.kind === 'folder' ? `${c.label} · ${summary[c.id].count}` : c.label)));
+
+  // --- tabella dei preset ---------------------------------------------------
+  const presetHead = h('tr', null, downloadOnly ? null : h('th'), h('th', null, 'Versione'),
+    h('th', null, 'Data'), h('th', null, 'Contenuto'), h('th', null, 'Firmware'), h('th.num', null, 'Dimensione'), h('th', null, 'Scarica'));
+  const presetBody = h('tbody');
+  for (const p of S.presets) {
+    const history = p.history && p.history.length ? p.history : [{ ...p }];
+    const cols = downloadOnly ? 6 : 7;
+    presetBody.append(h('tr.group', null, h('td', { colspan: String(cols) },
+      h('b', null, p.name), p.description ? h('span.small.muted', null, ' · ' + p.description) : null)));
+    const older = [];
+    history.forEach((v, i) => {
+      const total = v.size != null ? v.size : Object.values(v.summary).reduce((s, x) => s + x.size, 0);
+      const tr = h('tr.pkg' + (i === 0 ? '.current' : '.old'), { onclick: downloadOnly ? null : () => select({ kind: 'preset', preset: v }) },
+        radio(),
+        // Nome e descrizione sono nell'intestazione del gruppo: qui solo se la versione ne aveva altri
+        h('td', null, h('span.what.nowrap', null, `v${v.version}`, i === 0 ? h('span.badge', null, 'attuale') : null),
+          v.name !== p.name ? h('div.small.muted', null, v.name) : null,
+          v.description && v.description !== p.description ? h('div.small.muted', null, v.description) : null),
+        h('td.nowrap', null, fmtDate(v.created)),
+        h('td', null, contentChips(v.summary)),
+        h('td.nowrap', null, v.firmware ? v.firmware.version : h('span.muted', null, '-')),
+        h('td.num.nowrap', null, fmtBytes(total)),
+        h('td', null, dlButton(`Scarica .zip di ${v.name} v${v.version}`, progress => downloadPresetZip(v, progress))));
+      rows.push({ tr, match: c => c.kind === 'preset' && c.preset.id === v.id && c.preset.version === v.version });
+      if (i > OLD_VISIBLE) { tr.classList.add('hidden'); older.push(tr); }
+      presetBody.append(tr);
+    });
+    // Una sola riga nascosta non vale un pulsante: si mostra e basta
+    if (older.length === 1) older.pop().classList.remove('hidden');
+    if (older.length) {
+      const more = h('tr.more', null, h('td', { colspan: String(cols) },
+        h('button.link', { type: 'button', onclick: () => { older.forEach(tr => tr.classList.remove('hidden')); more.remove(); } },
+          `Mostra altre ${older.length} versioni precedenti`)));
+      presetBody.append(more);
+    }
   }
-  list.replaceChildren(...(cards.length ? cards : [h('p.muted', null, 'Al momento non ci sono preset disponibili.')]));
+
+  // --- tabella dei firmware -------------------------------------------------
+  const fwHead = h('tr', null, downloadOnly ? null : h('th'), h('th', null, 'Versione'), h('th', null, 'Data'),
+    h('th', null, 'Note'), h('th.num', null, 'Dimensione'), h('th', null, 'Scarica'));
+  const fwBody = h('tbody');
+  S.firmwareList.forEach((f, i) => {
+    const tr = h('tr.pkg' + (i === 0 ? '.current' : '.old'), { onclick: downloadOnly ? null : () => select({ kind: 'firmware', firmware: f }) },
+      radio(),
+      h('td.nowrap', null, h('span.what', null, f.version), i === 0 ? h('span.badge', null, 'ultima') : null),
+      h('td.nowrap', null, fmtDate(f.uploaded)),
+      h('td', null, f.notes ? h('span.small', null, f.notes) : h('span.muted', null, '-')),
+      h('td.num.nowrap', null, fmtBytes(f.size)),
+      h('td', null, dlButton(`Scarica .bin del firmware ${f.version}`, async progress => {
+        progress('…');
+        const data = await downloadBlob(f.sha256, f.size);
+        saveBlob(new Blob([data], { type: 'application/octet-stream' }), `EVA01_${f.version}.bin`);
+      })));
+    rows.push({ tr, match: c => c.kind === 'firmware' && c.firmware.version === f.version });
+    fwBody.append(tr);
+  });
+
+  body.replaceChildren(
+    h('h3.tabtitle', null, icon('sounds'), 'Preset'),
+    S.presets.length ? h('div.tablewrap', null, h('table.pkgs', null, h('thead', null, presetHead), presetBody))
+      : h('p.muted', null, 'Al momento non ci sono preset disponibili.'),
+    h('h3.tabtitle', null, icon('firmware'), downloadOnly ? 'Firmware' : 'Solo firmware'),
+    downloadOnly ? null : h('p.small.muted', null, 'Aggiorna solo il programma della spada: suoni, pagine web e impostazioni restano come sono.'),
+    S.firmwareList.length ? h('div.tablewrap', null, h('table.pkgs', null, h('thead', null, fwHead), fwBody))
+      : h('p.muted', null, 'Nessun firmware disponibile.'));
+  markSelected();
   renderFwChoice();
+}
+
+// Scarica tutti i file di una versione di preset e li mette in uno zip, con
+// la stessa struttura di cartelle della scheda della spada
+async function downloadPresetZip(v, progress) {
+  progress('0%');
+  const man = await getPreset(v.id, v.version);
+  const files = man.files;
+  const total = files.reduce((s, f) => s + f.size, 0) || 1;
+  const date = new Date(man.created);
+  const parts = [];
+  const zw = new ZipWriter(async c => { parts.push(c); });
+  // Fino a 4 download in parallelo, aggiunti allo zip nell'ordine del manifest
+  const pending = [];
+  const start = i => { if (i < files.length) pending[i] = downloadBlob(files[i].sha256, files[i].size); };
+  for (let i = 0; i < 4; i++) start(i);
+  let done = 0;
+  for (let i = 0; i < files.length; i++) {
+    const data = await pending[i];
+    pending[i] = null;
+    start(i + 4);
+    await zw.add(files[i].path, data, date);
+    done += files[i].size;
+    progress(Math.floor(done * 100 / total) + '%');
+  }
+  await zw.close();
+  saveBlob(new Blob(parts, { type: 'application/zip' }), `${man.id}-v${man.version}.zip`);
+  reg.ok(`Scaricato ${man.id}-v${man.version}.zip: ${files.length} file, ${fmtBytes(total)}`);
 }
 
 // --------------------------------------------------------------------------
@@ -429,8 +527,8 @@ async function stepOptions() {
   const status = h('p.muted', null, 'Lettura del preset…');
   view.append(panel(h('h2', null, 'Cosa aggiornare'), status));
   try {
-    if (!S.manifest || S.manifest.id !== S.choice.preset.id) {
-      S.manifest = await getPreset(S.choice.preset.id);
+    if (!S.manifest || S.manifest.id !== S.choice.preset.id || S.manifest.version !== S.choice.preset.version) {
+      S.manifest = await getPreset(S.choice.preset.id, S.choice.preset.version);
       if (S.manifest.format > MANIFEST_FORMAT) throw new Error('preset creato con una versione più nuova del loader: ricarica la pagina');
       reg.info(`Manifest del preset "${S.manifest.name}" v${S.manifest.version}: ${S.manifest.files.length} file (percorso, byte, impronta)`, fileLines(S.manifest.files));
       const notUsed = S.manifest.files.filter(f => !classifyPath(f.path));
@@ -467,9 +565,9 @@ async function stepOptions() {
     const presetCfg = groups.config[0];
     S.presetConfigText = presetCfg ? new TextDecoder().decode(await downloadBlob(presetCfg.sha256, presetCfg.size)) : null;
 
-    if (!S.options || S.options.presetId !== S.manifest.id) {
+    if (!S.options || S.options.presetId !== `${S.manifest.id}@${S.manifest.version}`) {
       S.options = {
-        presetId: S.manifest.id,
+        presetId: `${S.manifest.id}@${S.manifest.version}`,
         sounds: 'update', html: 'update', root: 'update',
         config: S.sdState.configText ? 'merge' : 'replace',
         calib: 'skip',
@@ -596,7 +694,7 @@ function renderOptions(groups) {
   update();
   view.replaceChildren(panel(
     h('h2', null, 'Cosa aggiornare'),
-    h('p.lead', null, `Preset «${man.name}». Per ogni parte scegli cosa fare: le modifiche si vedono subito nel riepilogo in fondo.`),
+    h('p.lead', null, `Preset «${man.name}», versione ${man.version}. Per ogni parte scegli cosa fare: le modifiche si vedono subito nel riepilogo in fondo.`),
     S.blockedFiles && S.blockedFiles.length ? msg('warn', icon('warn'), h('span', null,
       h('b', null, `Chrome non permette di scrivere ${S.blockedFiles.length === 1 ? 'questo file' : `questi ${S.blockedFiles.length} file`} sulla scheda: `),
       S.blockedFiles.slice(0, 6).join(', '), S.blockedFiles.length > 6 ? '…' : '', '. ',

@@ -117,6 +117,33 @@ body.client {
 .client .msg.warn { border-color: rgba(255, 192, 77, .35); background: rgba(255, 192, 77, .08); }
 .client .msg.err { border-color: rgba(255, 107, 107, .4); background: rgba(255, 107, 107, .08); }
 
+/* --- tabelle dei pacchetti (preset con cronologia, firmware) --------------- */
+.client .tabtitle { display: flex; align-items: center; gap: 8px; margin: 18px 0 2px; font-size: 15px; text-transform: uppercase; letter-spacing: .08em; color: var(--acc2); }
+.client .tabtitle .ic { width: 18px; height: 18px; }
+.client .tablewrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 14px; background: rgba(255, 255, 255, .02); }
+.client table.pkgs { width: 100%; border-collapse: collapse; font-size: 14px; }
+.client table.pkgs th { text-align: left; font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--dim); padding: 10px 12px; border-bottom: 1px solid var(--line2); white-space: nowrap; }
+.client table.pkgs td { padding: 9px 12px; border-top: 1px solid var(--line); vertical-align: middle; }
+.client table.pkgs .num { text-align: right; }
+.client table.pkgs .nowrap { white-space: nowrap; }
+.client table.pkgs tr.group td { background: rgba(255, 255, 255, .035); padding-top: 11px; padding-bottom: 7px; border-top: 1px solid var(--line2); }
+.client table.pkgs tr.pkg { cursor: pointer; transition: background .15s; }
+.client table.pkgs tr.pkg:hover { background: rgba(143, 208, 255, .06); }
+.client table.pkgs tr.pkg.old td { color: #b4bfcc; }
+.client table.pkgs tr.pkg.selected { background: rgba(90, 169, 255, .14); box-shadow: inset 3px 0 0 var(--acc); }
+.client table.pkgs .pick { width: 40px; }
+.client table.pkgs .tick { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; border: 1.5px solid var(--line2); color: transparent; transition: all .2s; }
+.client table.pkgs .tick .ic { width: 14px; height: 14px; }
+.client table.pkgs tr.selected .tick { background: var(--acc); border-color: var(--acc); color: var(--acc-ink); }
+.client table.pkgs .what { font-weight: 600; color: var(--txt); }
+.client table.pkgs .badge { display: inline-block; margin-left: 7px; font-size: 11px; padding: 1px 7px; border-radius: 99px; background: rgba(90, 169, 255, .18); color: #cfe6ff; vertical-align: 1px; }
+.client table.pkgs .chips.tight { margin: 0; gap: 4px; }
+.client table.pkgs .chips.tight .chip { font-size: 11.5px; padding: 2px 8px 2px 6px; }
+.client table.pkgs button.dl { display: inline-flex; align-items: center; gap: 5px; padding: 5px 11px; font-size: 13px; min-width: 76px; justify-content: center; white-space: nowrap; }
+.client table.pkgs button.dl .ic { width: 15px; height: 15px; }
+.client table.pkgs tr.more td { text-align: center; padding: 6px; }
+.client button.link { background: none; border: none; box-shadow: none; color: var(--acc2); padding: 4px 8px; font-size: 13px; text-decoration: underline; cursor: pointer; }
+
 /* --- schede dei preset ----------------------------------------------------- */
 .client .cards { grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 14px; }
 .client .card {

@@ -33,7 +33,7 @@ async function call(path, { method = 'GET', body, admin = false } = {}) {
 
 // --- pubblica -------------------------------------------------------------
 export const listPresets = () => call('/api/presets');
-export const getPreset = id => call('/api/presets/' + encodeURIComponent(id));
+export const getPreset = (id, version) => call('/api/presets/' + encodeURIComponent(id) + (version != null ? '/' + version : ''));
 export const listFirmware = () => call('/api/firmware');
 
 // Scarica un file del repository e ne verifica l'impronta

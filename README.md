@@ -14,7 +14,11 @@ There are two pages.
 
 **User page (`/`)** — a step-by-step guide:
 
-1. Choose a preset (a set of files for the SD card).
+1. Choose what to install from two tables: presets (a set of files for the SD card) with the
+   history of every published version, and firmware versions. Any row can also be downloaded:
+   a preset version as a `.zip` with the SD card layout, a firmware as a `.bin`. Versions saved
+   after the published one are drafts and stay hidden. In a browser that cannot write to drives
+   (Firefox, Safari) the page shows the tables for download only.
 2. Put the saber in USB mode and plug it in. It shows up as two drives.
 3. Pick the big drive (the SD card).
 4. Choose what to update. Each part is optional:

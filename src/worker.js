@@ -13,8 +13,10 @@
    parte, in una libreria di versioni, e il preset ne indica una (o "latest").
 
    API pubblica
-     GET  /api/presets                elenco dei preset pubblicati
+     GET  /api/presets                elenco dei preset pubblicati, ognuno con la
+                                      cronologia delle versioni fino a quella pubblicata
      GET  /api/presets/<id>           manifest della versione pubblicata
+     GET  /api/presets/<id>/<n>       manifest della versione n (solo se n <= pubblicata)
      GET  /api/firmware               libreria firmware
      GET  /api/blob/<sha256>          contenuto (cache permanente: non cambia mai)
 
@@ -76,6 +78,7 @@ async function route(request, env, ctx, url) {
     if (m !== 'GET' && m !== 'HEAD') throw new HttpError(405, 'metodo non ammesso');
     if (parts[0] === 'presets' && parts.length === 1) return json(publicList(await readIndex(env)));
     if (parts[0] === 'presets' && parts.length === 2) return publicManifest(env, parts[1]);
+    if (parts[0] === 'presets' && parts.length === 3) return publicManifest(env, parts[1], parts[2]);
     if (parts[0] === 'firmware' && parts.length === 1) return json({ firmware: sortedFirmware(await readIndex(env)) });
     if (parts[0] === 'blob' && parts.length === 2) return getBlob(request, env, ctx, parts[1]);
     throw new HttpError(404, 'percorso sconosciuto');
@@ -207,10 +210,18 @@ function publicList(index) {
     if (p.published == null) continue;
     const v = p.versions.find(x => x.version === p.published);
     if (!v) continue;
+    // Cronologia: le versioni fino a quella pubblicata, dalla piu' recente.
+    // Quelle successive sono bozze dell'admin e restano nascoste.
+    const history = p.versions.filter(x => x.version <= p.published).sort((a, b) => b.version - a.version)
+      .map(x => ({
+        id: p.id, version: x.version, name: x.name, description: x.description, created: x.created,
+        minFirmware: x.minFirmware, summary: x.summary, fileCount: x.fileCount, size: x.size,
+        firmware: resolveFirmware(index, x.firmware),
+      }));
     presets.push({
       id: p.id, version: v.version, name: v.name, description: v.description,
       created: v.created, minFirmware: v.minFirmware, summary: v.summary,
-      firmware: resolveFirmware(index, v.firmware),
+      firmware: resolveFirmware(index, v.firmware), history,
     });
   }
   presets.sort((a, b) => a.name.localeCompare(b.name, 'it'));
@@ -222,12 +233,17 @@ async function readManifest(env, id, version) {
   return obj ? await obj.json() : null;
 }
 
-async function publicManifest(env, id) {
+async function publicManifest(env, id, v) {
   if (!ID_RE.test(id)) throw new HttpError(400, 'id non valido');
   const index = await readIndex(env);
   const p = index.presets[id];
   if (!p || p.published == null) throw new HttpError(404, 'preset non trovato');
-  const man = await readManifest(env, id, p.published);
+  let version = p.published;
+  if (v !== undefined) {
+    version = /^\d+$/.test(v) ? parseInt(v, 10) : NaN;
+    if (!(version >= 1 && version <= p.published && p.versions.some(x => x.version === version))) throw new HttpError(404, 'versione non trovata');
+  }
+  const man = await readManifest(env, id, version);
   if (!man) throw new HttpError(404, 'manifest mancante');
   man.firmwareInfo = resolveFirmware(index, man.firmware);
   return json(man);

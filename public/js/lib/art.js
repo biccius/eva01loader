@@ -266,6 +266,7 @@ const ICON_PATHS = {
   firmware: '<rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M9.5 3v4M14.5 3v4M9.5 17v4M14.5 17v4M3 9.5h4M3 14.5h4M17 9.5h4M17 14.5h4"/>',
   usb: '<path d="M12 3v14M9 6l3-3 3 3M7 11v3l5 3M17 9v4l-5 3"/><circle cx="12" cy="19" r="2"/>',
   disk: '<rect x="3" y="7" width="18" height="10" rx="2"/><path d="M7 13h4"/><circle cx="17" cy="12" r="1"/>',
+  download: '<path d="M12 4v11M7 10l5 5 5-5"/><path d="M5 20h14"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   shield: '<path d="M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
