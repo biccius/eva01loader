@@ -249,7 +249,7 @@ function componentBlock(c) {
 // Se tutto sta dentro un'unica cartella (es. zip di "SD/…") e i nomi noti
 // non sono in radice, toglie quel livello.
 function stripCommonRoot(items) {
-  const known = p => /^(sounds|html)\//i.test(p) || /^(config\.txt|calib\.cfg)$/i.test(p);
+  const known = p => /^(sounds|html)\//i.test(p) || /^(config\.txt|calib\.(txt|cfg))$/i.test(p);
   if (items.some(i => known(i.path))) return items;
   const first = new Set(items.map(i => i.path.split('/')[0]));
   if (first.size !== 1 || items.some(i => !i.path.includes('/'))) return items;

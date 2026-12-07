@@ -21,7 +21,8 @@ There are two pages.
    - `sounds/` and `html/`: skip, update, or replace everything
    - `config.txt`: skip, merge (keeps this saber's own settings such as BLE name and WiFi),
      or replace
-   - `calib.cfg`: skip or replace
+   - `calib.txt`: skip or replace (always written as `calib.txt`; a saber with firmware
+     1.0.11 or older still has `calib.cfg`, which the page reads and backs up)
    - firmware: on or off
 5. The page writes the files. Only changed files are written, and an interrupted install
    continues where it stopped.

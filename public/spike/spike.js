@@ -204,7 +204,7 @@ async function useSd(dir) {
   try {
     await listRoot(dir);
     // Riconoscimento: i file che il firmware si aspetta sempre sulla SD
-    const checks = ['config.txt', 'calib.cfg', 'sounds/common', 'sounds/common/USB_22050.wav'];
+    const checks = ['config.txt', 'calib.txt', 'calib.cfg', 'sounds/common', 'sounds/common/USB_22050.wav'];
     const found = {};
     for (const p of checks) {
       found[p] = await exists(dir, p);

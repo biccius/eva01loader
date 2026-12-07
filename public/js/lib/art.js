@@ -179,7 +179,7 @@ function picker(target) {
     : `${folderIc(150, 62)}<text x="174" y="75" class="t-sm">sounds</text>
        ${folderIc(150, 86)}<text x="174" y="99" class="t-sm">html</text>
        ${fileIc(152, 108)}<text x="174" y="122" class="t-sm">config.txt</text>
-       ${fileIc(152, 132)}<text x="174" y="146" class="t-sm">calib.cfg</text>`;
+       ${fileIc(152, 132)}<text x="174" y="146" class="t-sm">calib.txt</text>`;
   return svg('0 0 420 240', `
     <rect x="12" y="8" width="396" height="224" rx="10" fill="#161b22" stroke="#2d3540"/>
     <text x="28" y="30" class="t-sm">Seleziona la cartella da caricare</text>

@@ -328,7 +328,7 @@ function classifyPath(path) {
   if (lc.startsWith('sounds/')) return 'sounds';
   if (lc.startsWith('html/')) return 'html';
   if (lc === 'config.txt') return 'config';
-  if (lc === 'calib.cfg') return 'calib';
+  if (lc === 'calib.txt' || lc === 'calib.cfg') return 'calib';
   return 'root';
 }
 

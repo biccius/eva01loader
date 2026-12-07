@@ -17,9 +17,14 @@ export const COMPONENTS = [
   { id: 'sounds', label: 'Suoni', detail: 'cartella sounds/', kind: 'folder', prefix: 'sounds/' },
   { id: 'html',   label: 'Pagine web', detail: 'cartella html/', kind: 'folder', prefix: 'html/' },
   { id: 'config', label: 'Configurazione', detail: 'config.txt', kind: 'config', path: 'config.txt' },
-  { id: 'calib',  label: 'Calibrazione', detail: 'calib.cfg', kind: 'file', path: 'calib.cfg' },
+  { id: 'calib',  label: 'Calibrazione', detail: 'calib.txt', kind: 'file', path: 'calib.txt' },
   { id: 'root',   label: 'Altri file', detail: 'file fuori da sounds/ e html/', kind: 'other' },
 ];
+// Nome della calibrazione fino al firmware 1.0.11. Chrome rifiuta di scriverlo
+// sui dischi USB: dal 1.0.12 il firmware usa calib.txt e al boot rinomina il
+// vecchio file. Qui si legge ancora (spade non aggiornate, preset vecchi) ma
+// si scrive sempre calib.txt.
+export const LEGACY_CALIB = 'calib.cfg';
 export const COMPONENT = Object.fromEntries(COMPONENTS.map(c => [c.id, c]));
 
 // Mai in un preset e mai toccati sulla SD, nemmeno da "Sostituisci tutto".
@@ -56,7 +61,7 @@ export function classifyPath(path) {
   if (lc.startsWith('sounds/')) return 'sounds';
   if (lc.startsWith('html/')) return 'html';
   if (lc === 'config.txt') return 'config';
-  if (lc === 'calib.cfg') return 'calib';
+  if (lc === 'calib.txt' || lc === 'calib.cfg') return 'calib';
   return 'root';
 }
 

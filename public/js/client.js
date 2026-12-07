@@ -13,7 +13,7 @@
    ========================================================================== */
 
 import { $, h, fmtBytes, fmtDuration, fmtDate, sha256Hex, cmpVersion, errText, saveBlob, sleep } from './lib/util.js';
-import { COMPONENTS, COMPONENT, classifyPath, groupFiles, mergeConfig, DEFAULT_CONFIG_KEEP, MARKER_FILE, INFO_FILE, MANIFEST_FORMAT } from './lib/model.js';
+import { COMPONENTS, COMPONENT, classifyPath, groupFiles, mergeConfig, DEFAULT_CONFIG_KEEP, MARKER_FILE, INFO_FILE, MANIFEST_FORMAT, LEGACY_CALIB } from './lib/model.js';
 import { listPresets, getPreset, listFirmware, downloadBlob } from './lib/api.js';
 import { pickDisk, ensurePermission, readFile, readJson, writeFile, removeFile, scanTree, removeEmptyDirs, probeBlockedNames } from './lib/fsx.js';
 import { makeZipBlob } from './lib/zip.js';
@@ -440,7 +440,7 @@ async function stepOptions() {
     // File del preset che Chrome non lascia scrivere su questo disco: restano
     // fuori dal piano e vengono elencati
     const base = p => p.slice(p.lastIndexOf('/') + 1).toLowerCase();
-    const blocked = await probeBlockedNames(S.sd, [...S.manifest.files.map(f => base(f.path)), 'config.txt', 'calib.cfg']);
+    const blocked = await probeBlockedNames(S.sd, [...S.manifest.files.map(f => base(f.path)), 'config.txt', 'calib.txt', LEGACY_CALIB]);
     S.blockedFiles = S.manifest.files.filter(f => blocked.has(base(f.path))).map(f => f.path);
     reg[blocked.size ? 'warn' : 'ok'](blocked.size ? `Chrome rifiuta ${blocked.size} nomi su questo disco` : 'Chrome accetta tutti i nomi del preset su questo disco', [...blocked]);
     const groups = groupFiles(S.manifest.files.filter(f => !blocked.has(base(f.path))));
@@ -450,13 +450,20 @@ async function stepOptions() {
     reg.info(`Scheda analizzata: ${scan.size} file (percorso, byte)`, [...scan.values()].map(f => `${f.path}  ${f.size}`));
     if (skippedOnSd.length) reg.info(`Sulla scheda ${skippedOnSd.length} voci non considerate`, skippedOnSd);
     const cfgFile = blocked.has('config.txt') ? null : await readFile(S.sd, 'config.txt');
-    const calibFile = blocked.has('calib.cfg') ? null : await readFile(S.sd, 'calib.cfg');
+    // calib.txt dal firmware 1.0.12; prima calib.cfg (il nuovo firmware lo rinomina al boot)
+    let calibName = 'calib.txt';
+    let calibFile = blocked.has(calibName) ? null : await readFile(S.sd, calibName);
+    if (!calibFile && !blocked.has(LEGACY_CALIB)) {
+      calibFile = await readFile(S.sd, LEGACY_CALIB);
+      if (calibFile) calibName = LEGACY_CALIB;
+    }
     S.sdState.scan = scan;
+    S.sdState.blocked = blocked;
     S.sdState.configText = cfgFile ? await cfgFile.text() : null;
     S.sdState.calibSha = calibFile ? await sha256Hex(calibFile) : null;
     S.sdState.configSha = cfgFile ? await sha256Hex(cfgFile) : null;
     reg.info(`Sulla scheda: config.txt ${cfgFile ? cfgFile.size + ' B' : blocked.has('config.txt') ? 'non leggibile (nome rifiutato da Chrome)' : 'assente'}, ` +
-      `calib.cfg ${calibFile ? calibFile.size + ' B' : blocked.has('calib.cfg') ? 'non leggibile (nome rifiutato da Chrome)' : 'assente'}`);
+      `${calibName} ${calibFile ? calibFile.size + ' B' : blocked.has(calibName) ? 'non leggibile (nome rifiutato da Chrome)' : 'assente'}`);
     const presetCfg = groups.config[0];
     S.presetConfigText = presetCfg ? new TextDecoder().decode(await downloadBlob(presetCfg.sha256, presetCfg.size)) : null;
 
@@ -583,7 +590,7 @@ function renderOptions(groups) {
   const backupBox = h('input', { type: 'checkbox', checked: o.backup, onchange: e => { o.backup = e.target.checked; backupRow.classList.toggle('on', o.backup); } });
   backupRow.append(icon('shield', 'big'),
     h('div.txt', null, h('b', null, 'Copia di sicurezza'),
-      h('div.small.muted', null, 'Prima di iniziare scarica sul computer config.txt e calib.cfg di questa spada (consigliato).')),
+      h('div.small.muted', null, 'Prima di iniziare scarica sul computer config.txt e calib.txt di questa spada (consigliato).')),
     h('span.switch', null, backupBox, h('span')));
 
   update();
@@ -644,7 +651,8 @@ function computePlan(man, groups, o) {
     if (c.id === 'calib') {
       const f = files[0];
       if (S.sdState.calibSha === f.sha256) { s.same++; continue; }
-      items.push({ action: 'write', comp: c.id, ...f });
+      // Anche da un preset con il vecchio calib.cfg si scrive calib.txt
+      items.push({ action: 'write', comp: c.id, ...f, path: c.path });
       s.write++; s.writeBytes += f.size;
       continue;
     }
@@ -767,7 +775,8 @@ async function runInstall(ui) {
   if (S.options.backup) {
     ui.line.textContent = 'Copia di sicurezza della configurazione…';
     const files = [];
-    for (const name of ['config.txt', 'calib.cfg', MARKER_FILE, INFO_FILE]) {
+    for (const name of ['config.txt', 'calib.txt', LEGACY_CALIB, MARKER_FILE, INFO_FILE]) {
+      if (S.sdState.blocked && S.sdState.blocked.has(name)) continue;
       let f = null;
       try { f = await readFile(sd, name); } catch (e) { ui.log(`copia di sicurezza: ${errText(e)}`, 'warn'); }
       if (f) files.push({ name, data: f, date: new Date(f.lastModified) });
